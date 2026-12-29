@@ -164,7 +164,8 @@ msbuild src\VibeLor.VS2022\VibeLor.VS2022.csproj /p:Configuration=Release /p:Pla
 
 ```
 src/VibeLor.Core/      Lõi agent (netstandard2.0): API client streaming, tool, diff, skill, storage
-src/VibeLor.VS2022/    Extension VS2022 (net48, VSSDK 17.14): package, tool window WPF dựng bằng code
+src/VibeLor.VS2022/    Extension VS2022 (net48, VSSDK 17.14, project VSIX classic non-SDK —
+                       SDK-style trên VS2022 không sinh .vsix): package, tool window WPF dựng bằng code
                        (Theme/ChatControl/SettingsWindow/ApprovalDialog), VSCT menu, inline completion
 skills/                Skill .md đóng kèm
 docs/images/           Ảnh minh họa giao diện (dựng lại từ code UI, không phải screenshot VS thật)

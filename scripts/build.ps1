@@ -16,7 +16,11 @@ if (-not $msbuild) { throw "Không thấy MSBuild. Cài Visual Studio 2022 + wor
 & $msbuild src/VibeLor.VS2022/VibeLor.VS2022.csproj /p:Configuration=Release /p:Platform=AnyCPU /p:DeployExtension=false /restore /v:m
 if ($LASTEXITCODE -ne 0) { throw "Build lỗi, xem log phía trên." }
 
-$vsix = Get-ChildItem -Recurse -Filter *.vsix src/VibeLor.VS2022/bin/Release | Select-Object -First 1
+$vsix = Get-ChildItem -Recurse -Filter *.vsix src/VibeLor.VS2022/bin -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $vsix) {
+    throw "Build xong nhưng không thấy file .vsix trong src\VibeLor.VS2022\bin. Kiểm tra workload 'Visual Studio extension development' đã cài chưa, rồi build lại."
+}
 Write-Host ""
 Write-Host "Build xong. File VSIX: $($vsix.FullName)"
 Write-Host "Cài: đóng Visual Studio, double-click file .vsix, chọn Visual Studio 2022, Install."

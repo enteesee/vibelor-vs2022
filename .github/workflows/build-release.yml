@@ -26,6 +26,9 @@ jobs:
       - name: Test core
         run: dotnet run --project tests/VibeLor.Tests -c Release
 
+      # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
+      # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.
+      # Bắt buộc MSBuild của Visual Studio, không dùng dotnet build cho bước này.
       - name: Build extension (VS2022 / net48 / x64)
         run: >
           msbuild src/VibeLor.VS2022/VibeLor.VS2022.csproj
@@ -35,8 +38,36 @@ jobs:
       - name: Package zip x64
         shell: pwsh
         run: |
-          $vsix = Get-ChildItem -Recurse -Filter *.vsix src/VibeLor.VS2022/bin/Release | Select-Object -First 1
-          if (-not $vsix) { throw "Không thấy file .vsix sau build" }
+          $vsix = Get-ChildItem -Recurse -Filter *.vsix src/VibeLor.VS2022/bin -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $vsix) {
+            Write-Host "Không thấy .vsix. Nội dung bin/ để chẩn đoán:"
+            Get-ChildItem -Recurse src/VibeLor.VS2022/bin -ErrorAction SilentlyContinue |
+              ForEach-Object { $_.FullName }
+            throw "No VSIX found under src/VibeLor.VS2022/bin sau build MSBuild"
+          }
+          Write-Host "VSIX: $($vsix.FullName) ($($vsix.Length) bytes)"
+
+          # Kiểm chứng ruột VSIX trước khi release: thiếu DLL/pkgdef/skills là extension hỏng.
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($vsix.FullName)
+          try {
+            $entries = $zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+          } finally { $zip.Dispose() }
+          $entries | ForEach-Object { Write-Host "  vsix: $_" }
+          foreach ($required in @(
+            'extension.vsixmanifest',
+            'VibeLor.VS2022.dll',
+            'VibeLor.VS2022.pkgdef',
+            'VibeLor.Core.dll',
+            'Newtonsoft.Json.dll',
+            'skills/00-core.md'
+          )) {
+            if ($entries -notcontains $required) {
+              throw "VSIX thiếu '$required' — không release bản hỏng"
+            }
+          }
+
           New-Item -ItemType Directory -Force release/pkg | Out-Null
           Copy-Item $vsix.FullName release/pkg/VibeLor.VS2022.vsix
           Copy-Item README.md release/pkg/

@@ -1,50 +1,125 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Project VSIX classic (non-SDK) cho Visual Studio 2022 (17.x).
+  Lý do không dùng SDK-style (Microsoft.NET.Sdk): trên VS2022, project SDK-style
+  chỉ biên dịch DLL, KHÔNG import Microsoft.VsSDK.targets nên không sinh file .vsix
+  (CI windows-latest đã dính đúng lỗi này: build thành công, bước đóng gói báo
+  "No VSIX found"). SDK-style cho VSSDK chỉ được Microsoft hỗ trợ chính thức từ
+  Visual Studio 18.5; máy công ty khóa ở VS2022 nên phải dùng format classic này.
+  Build bằng MSBuild của VS2022 (scripts/build.ps1 hoặc CI), không dùng dotnet build.
+-->
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
-    <LangVersion>7.3</LangVersion>
-    <AssemblyName>VibeLor.VS2022</AssemblyName>
+    <MinimumVisualStudioVersion>17.0</MinimumVisualStudioVersion>
+    <VSToolsPath Condition="'$(VSToolsPath)' == ''">$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)</VSToolsPath>
+  </PropertyGroup>
+  <Import Project="$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props" Condition="Exists('$(MSBuildExtensionsPath)\$(MSBuildToolsVersion)\Microsoft.Common.props')" />
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Debug</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <SchemaVersion>2.0</SchemaVersion>
+    <ProjectTypeGuids>{82b43b9b-a64c-4715-b499-d71e9ca2bd60};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
+    <ProjectGuid>{3EFFBE57-49A3-4207-99FE-01A1564C66D5}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>VibeLor.VS2022</RootNamespace>
-    <!-- Không dùng XAML/UseWPF: UI dựng bằng code, tham chiếu WPF trực tiếp để build được cả trên Linux lẫn VS2022 -->
-    <PlatformTarget>AnyCPU</PlatformTarget>
-    <!-- VSIX packaging (chỉ chạy trên Windows / Visual Studio 2022) -->
-    <GeneratePkgDefFile Condition="'$(OS)' == 'Windows_NT'">true</GeneratePkgDefFile>
-    <GeneratePkgDefFile Condition="'$(OS)' != 'Windows_NT'">false</GeneratePkgDefFile>
+    <AssemblyName>VibeLor.VS2022</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <LangVersion>7.3</LangVersion>
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <UseCodebase>true</UseCodebase>
+    <CreateVsixContainer>true</CreateVsixContainer>
     <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
     <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
-    <CreateVsixContainer>true</CreateVsixContainer>
+    <IncludeDebugSymbolsInLocalVSIXDeployment>false</IncludeDebugSymbolsInLocalVSIXDeployment>
     <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
     <CopyOutputSymbolsToOutputDirectory>false</CopyOutputSymbolsToOutputDirectory>
-    <VsixManifest>source.extension.vsixmanifest</VsixManifest>
-    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <StartAction>Program</StartAction>
+    <StartProgram Condition="'$(DevEnvDir)' != ''">$(DevEnvDir)devenv.exe</StartProgram>
+    <StartArguments>/rootsuffix Exp</StartArguments>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
+    <DebugSymbols>true</DebugSymbols>
+    <DebugType>full</DebugType>
+    <Optimize>false</Optimize>
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
+    <DebugType>pdbonly</DebugType>
+    <Optimize>true</Optimize>
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <ErrorReport>prompt</ErrorReport>
+    <WarningLevel>4</WarningLevel>
+    <PlatformTarget>AnyCPU</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
     <Reference Include="PresentationCore" />
     <Reference Include="PresentationFramework" />
-    <Reference Include="WindowsBase" />
-    <Reference Include="System.Xaml" />
-    <Reference Include="System.Security" />
-    <Reference Include="System.Net.Http" />
+    <Reference Include="System" />
     <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Data" />
     <Reference Include="System.Design" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Xml" />
+    <Reference Include="System.Xml.Linq" />
+    <Reference Include="WindowsBase" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\VibeLor.Core\VibeLor.Core.csproj" />
+    <Compile Include="ApprovalDialog.cs" />
+    <Compile Include="ChatControl.cs" />
+    <Compile Include="Dpapi.cs" />
+    <Compile Include="Guids.cs" />
+    <Compile Include="InlineCompletion.cs" />
+    <Compile Include="Package.cs" />
+    <Compile Include="SettingsWindow.cs" />
+    <Compile Include="Theme.cs" />
+    <Compile Include="VsHost.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="source.extension.vsixmanifest">
+      <SubType>Designer</SubType>
+    </None>
+    <VSCTCompile Include="VibeLor.vsct">
+      <ResourceName>Menus.ctmenu</ResourceName>
+      <SubType>Designer</SubType>
+    </VSCTCompile>
+    <!-- Skill đóng kèm VSIX tại skills\*.md cạnh DLL (Package.cs seed từ thư mục này).
+         Link quyết định thư mục đích trong VSIX (VSIXSubPath suy từ thư mục của Link). -->
+    <Content Include="..\..\skills\*.md">
+      <Link>skills\%(Filename)%(Extension)</Link>
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Core (netstandard2.0): output + dependencies đóng vào VSIX theo mặc định
+         BuiltProjectOutputGroup;BuiltProjectOutputGroupDependencies;... khi Private != false. -->
+    <ProjectReference Include="..\VibeLor.Core\VibeLor.Core.csproj">
+      <Project>{BA8B4CAC-619E-4321-A126-35330C49CA58}</Project>
+      <Name>VibeLor.Core</Name>
+      <IncludeOutputGroupsInVSIX>BuiltProjectOutputGroup%3bBuiltProjectOutputGroupDependencies%3bGetCopyToOutputDirectoryItems%3bSatelliteDllsProjectOutputGroup</IncludeOutputGroupsInVSIX>
+      <IncludeOutputGroupsInVSIXLocalOnly>DebugSymbolsProjectOutputGroup%3b</IncludeOutputGroupsInVSIXLocalOnly>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
-    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" Condition="'$(OS)' == 'Windows_NT'" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
+    <!-- Trực tiếp (SettingsWindow dùng Newtonsoft.Json.Linq) và để DLL chắc chắn vào VSIX,
+         không phụ thuộc transitive qua VibeLor.Core (transitive có thể bị Private=false). -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- Reference assemblies net48: máy CI/không có targeting pack vẫn biên dịch được;
+         trên VS2022 có targeting pack thì gói này chỉ là dự phòng, không vào VSIX. -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="source.extension.vsixmanifest" />
-    <Content Include="VibeLor.VS2022.pkgdef" Condition="'$(OS)' != 'Windows_NT'">
-      <IncludeInVSIX>true</IncludeInVSIX>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <VSCTCompile Include="VibeLor.vsct" Condition="'$(OS)' == 'Windows_NT'">
-      <ResourceName>Menus.ctmenu</ResourceName>
-    </VSCTCompile>
-    <Content Include="..\..\skills\*.md" Link="skills\%(Filename)%(Extension)">
-      <IncludeInVSIX>true</IncludeInVSIX>
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" Condition="'$(VSToolsPath)' != '' AND Exists('$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets')" />
 </Project>

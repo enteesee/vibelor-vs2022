@@ -9,7 +9,17 @@ import pathlib
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = ROOT / "src/VibeLor.VS2022/bin/Release/net48"
+# Project extension là VSIX classic (non-SDK): output ở bin/Release (không còn
+# bin/Release/net48 của SDK-style). CopyBuildOutputToOutputDirectory=false nên
+# DLL có thể chỉ nằm trong obj/Release hoặc trong chính file .vsix do MSBuild đóng;
+# script dự phòng này tìm DLL ở mọi vị trí build đã biết.
+_CANDIDATES = [
+    ROOT / "src/VibeLor.VS2022/bin/Release",
+    ROOT / "src/VibeLor.VS2022/obj/Release",
+    ROOT / "src/VibeLor.VS2022/bin/Release/net48",
+]
+BIN = next((d for d in _CANDIDATES if (d / "VibeLor.VS2022.dll").exists()),
+           _CANDIDATES[0])
 OUT = ROOT / "release"
 OUT.mkdir(exist_ok=True)
 
@@ -57,7 +67,19 @@ def main():
         z.writestr("extension.vsixmanifest", MANIFEST)
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
         for name in files:
-            z.write(BIN / name, name)
+            src = BIN / name
+            if not src.exists():
+                # pkgdef viết tay nằm ở thư mục project; DLL phụ có thể ở bin của Core
+                for alt in (ROOT / "src/VibeLor.VS2022" / name,
+                            ROOT / "src/VibeLor.Core/bin/Release/netstandard2.0" / name):
+                    if alt.exists():
+                        src = alt
+                        break
+            if not src.exists():
+                raise SystemExit(
+                    f"Không thấy {name} (đã tìm trong {BIN}). "
+                    "Build extension bằng MSBuild VS2022 trước, hoặc dùng bản release CI Windows.")
+            z.write(src, name)
         for skill in sorted((ROOT / "skills").glob("*.md")):
             z.write(skill, "skills/" + skill.name)
     print("VSIX:", vsix_path, vsix_path.stat().st_size, "bytes")
