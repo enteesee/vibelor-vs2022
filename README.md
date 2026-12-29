@@ -16,7 +16,7 @@ Kiểu Cline / Continue / Copilot, nhưng tối ưu cho **model yếu + ít toke
 |---|---|
 | ![Cài đặt VibeLor](docs/images/settings-dark.png) | ![Duyệt diff VibeLor](docs/images/approval-diff-dark.png) |
 
-Giao diện gồm: header logo + tên model/gateway đang dùng, nút Lịch sử / Undo / Chat mới / Cài đặt; toolbar chọn chế độ + mức duyệt + đếm token; thẻ tin nhắn có nhãn vai trò (Bạn / VibeLor), thẻ tool có thanh màu và mục **Chi tiết** gập/mở; ô nhập bo góc kèm gợi ý phím tắt; dòng trạng thái có chấm màu (xanh = xong, xanh dương = đang làm, vàng = đã dừng, đỏ = lỗi). Nút và ô nhập bo góc, có hiệu ứng hover/nhấn và viền accent khi focus bằng bàn phím. Toàn bộ nền/chữ/viền lấy từ `EnvironmentColors` của Visual Studio nên đổi theme VS là UI đổi theo ngay, không hardcode nền sáng/tối.
+Giao diện gồm: header logo + tên model/gateway (tự cắt `…` kèm tooltip đầy đủ khi cửa sổ hẹp) và hàng nút `WrapPanel` (Lịch sử / Checkpoint / Undo / Chat mới / Cài đặt); toolbar `WrapPanel` chọn chế độ + mức duyệt + đếm token; thẻ tin nhắn có nhãn vai trò (Bạn / VibeLor) và menu chuột phải **Sao chép**; thẻ tool/diff có thanh màu, thống kê `+thêm −bớt` và mục **Xem diff / Chi tiết** gập/mở (không khóa cuộn chuột của khung chat); ô nhập bo góc có placeholder, nút Gửi tự tắt khi rỗng và gợi ý phím tắt; dòng trạng thái có chấm màu (xanh = xong, xanh dương = đang làm, vàng = đã dừng, đỏ = lỗi). Tự cuộn thông minh chỉ bám cuối khi bạn đang ở cuối chat (cuộn lên đọc tin cũ sẽ không bị kéo giật xuống). Toàn bộ nền/chữ/viền — kể cả thẻ, ComboBox, Expander và con trỏ nhập — lấy từ `EnvironmentColors` của Visual Studio nên đổi theme sáng/tối/blue là UI đổi theo ngay.
 
 ## Chức năng
 
@@ -46,7 +46,7 @@ Agent gọi tool thật, không chỉ nói miệng:
 | `get_diagnostics` | Đọc Error List của Visual Studio |
 | `open_file` | Mở file tại dòng trong editor |
 
-- **Duyệt thay đổi 3 mức** như Cline: `Ask` (duyệt từng diff/lệnh, Enter = áp dụng, Esc = từ chối), `AutoEdit` (tự sửa file, lệnh vẫn hỏi), `FullAuto` (tự làm hết).
+- **Duyệt thay đổi như Cline**: preset `Ask` / `AutoEdit` / `FullAuto`, hoặc `Custom` tick auto-approve riêng từng loại — sửa file, tạo file, xóa file, terminal, build/test (Cài đặt → Quyền agent). Loại nào không tick, agent **phải hỏi confirm trước từng thay đổi** loại đó (hộp diff, Enter = áp dụng, Esc = từ chối); không có kênh hỏi thì chặn, không tự duyệt ngầm.
 - **Undo** hoàn tác thay đổi file gần nhất của agent.
 - Mọi đường dẫn bị **kẹp trong workspace**, không sửa file ngoài solution.
 - **Native tool-calling** nếu model/gateway hỗ trợ; không hỗ trợ thì tự **fallback JSON** theo skill (hợp Qwen/gateway nội bộ).
@@ -57,10 +57,12 @@ Agent gọi tool thật, không chỉ nói miệng:
 - **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Space`.
 - Mở trợ lý: **Tools > VibeLor** hoặc `Ctrl+Alt+I`.
 
-### Skill định hướng Qwen 3.8 (ít token)
-- Skill đóng kèm: vibe coding A-Z, debug, C#/.NET/VS2022, AI Vision, refactor/test/review.
-- Chỉ nạp **tối đa 2 skill khớp việc** vào prompt để tiết kiệm token.
-- Thêm skill riêng: thả file `.md` vào thư mục skill (Cài đặt > Thư mục skill), không sửa code. Lần đầu chạy, skill đóng kèm tự copy vào `%AppData%\VibeLor\VS2022\skills` để bạn sửa/thêm.
+### Skill định hướng Qwen 3.8 theo mô hình Cline / Continue (ít token)
+Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh bởi skill quá dài:
+1. **Core skill luôn nạp (`skills/00-core.md`, ~736 token ước lượng)**: quy trình 8 bước bắt buộc cho mọi việc code (đọc yêu cầu → đọc code/caller/`.csproj` trước khi sửa → kế hoạch ngắn → sửa nhỏ từng file + rà diff → build/test → đọc lỗi gốc sửa chạy lại → rà diff cuối → báo cáo kèm bằng chứng) cùng luật cứng (không bịa API/file, không sửa ngoài phạm vi, build lỗi không báo xong, điểm dừng hỏi người dùng).
+2. **Skill chuyên môn nạp theo nhu cầu (`skills/02..06-*.md`, ~467–631 token/skill)**: debug, C#/.NET/VS2022, AI Vision, refactor/test/review, checkpoint/rules/context. Trong system prompt luôn chỉ hiện **danh mục metadata ~145 token** (tên + mô tả ngắn + từ khóa); chỉ khi khớp yêu cầu mới nạp toàn văn **tối đa 1 skill chuyên môn mỗi lượt**. Không khớp thì chỉ nạp Core. Tổng ngân sách skill mỗi lượt chỉ khoảng **~880–1.520 token** (thay vì ~5.100–5.800 token ở bản cũ).
+3. **Luật dự án (`AGENTS.md` / `.vibelor/rules`)**: luôn nạp riêng theo từng repo/thư mục file đang mở, không phụ thuộc từ khóa.
+- **Thêm skill riêng**: thả file `.md` (có frontmatter `---` khai báo `id/title/description/keywords/always` hoặc file `.md` thường không cần frontmatter) vào thư mục skill (Cài đặt > Thư mục skill), không sửa code. Khi cập nhật extension, skill đóng kèm tự đồng bộ sang `%AppData%\VibeLor\VS2022\skills` (ghi đè bản đóng kèm cũ và dọn file cũ đổi tên, giữ nguyên skill bạn tự thêm).
 
 ### Riêng tư & mạng nội bộ
 - Chỉ gọi **Base URL bạn nhập**. Không telemetry, không analytics, không gửi dữ liệu đi nơi khác.
@@ -82,7 +84,7 @@ Agent gọi tool thật, không chỉ nói miệng:
 ## Cách dùng
 
 ### Chọn chế độ và mức duyệt
-- Việc rõ ràng, muốn agent tự làm: **Agent + Ask** (an toàn nhất, duyệt từng diff). Quen rồi thì **AutoEdit** để đỡ bấm; **FullAuto** chỉ khi bạn chấp nhận giao toàn quyền chạy lệnh trong workspace.
+- Việc rõ ràng, muốn agent tự làm: **Agent + Ask** (an toàn nhất, hỏi trước mọi thay đổi). Quen rồi thì **AutoEdit**, hoặc **Custom** tick đúng loại bạn tin (vd tự sửa + build/test, xóa file + terminal vẫn hỏi); **FullAuto** chỉ khi bạn chấp nhận giao toàn quyền chạy lệnh trong workspace.
 - Hỏi/giải thích code: **Chat**. Việc lớn chưa rõ hướng: **Plan** trước, duyệt kế hoạch rồi chuyển **Agent** bảo làm theo.
 - Đang chạy mà thấy sai hướng: bấm **Dừng**, sửa yêu cầu, gửi lại. Thay đổi đã áp dụng vẫn giữ, **Undo** hoàn tác từng file.
 
@@ -105,7 +107,7 @@ Agent gọi tool thật, không chỉ nói miệng:
 | Temperature | 0.2 | Thấp = ổn định, hợp viết code |
 | Số bước agent tối đa | 40 | Chạm trần thì dừng và báo, nhắn "tiếp tục" |
 | Native tool-calling | Bật | Tắt nếu gateway/model không hỗ trợ tools (tự fallback JSON) |
-| Chế độ duyệt | `Ask` | `Ask` / `AutoEdit` / `FullAuto` |
+| Chế độ duyệt | `Ask` | `Ask` / `AutoEdit` / `FullAuto` / `Custom` (tick auto-approve từng loại: sửa/tạo/xóa file, terminal, build/test) |
 | Gợi ý code inline | Tắt | Bật thì tốn token theo mỗi lần gõ |
 | Proxy | `system` | `system` / `manual` (+ Proxy URL) / `off` |
 | Header phụ JSON | (trống) | Header thêm cho gateway nội bộ, không ghi đè Authorization |
@@ -128,11 +130,11 @@ Agent gọi tool thật, không chỉ nói miệng:
 | Dùng **gateway nội bộ / Qwen tự host** (OpenAI-compatible) | ✅ Chỉ gọi Base URL bạn nhập | ✅ Nhiều provider | ✅ Nhiều provider | ❌ Theo hiểu biết hiện tại không trỏ được gateway nội bộ tùy ý trong VS2022 |
 | Chi phí | Miễn phí, tự trả token gateway của bạn | Miễn phí, tự trả token | Miễn phí, tự trả token | Thuê bao Copilot |
 | Riêng tư | Không telemetry, key DPAPI trên máy | Mã nguồn mở, tự cấu hình provider | Mã nguồn mở, tự cấu hình | Dữ liệu qua GitHub/Microsoft theo chính sách Copilot |
-| Agent sửa file + duyệt diff | ✅ Ask/AutoEdit/FullAuto, Undo từng file | ✅ Mạnh hơn: checkpoint từng bước, plan/act chín muồi | ✅ Agent mode | ✅ Agent mode trong VS |
+| Agent sửa file + duyệt diff | ✅ Ask/AutoEdit/FullAuto/Custom tick từng loại, Undo từng file, Checkpoint khôi phục cả lượt | ✅ Mạnh hơn: checkpoint từng bước, plan/act chín muồi | ✅ Agent mode | ✅ Agent mode trong VS |
 | Gợi ý code inline | ⚠️ Có, đơn giản, tốn token, mặc định tắt | ❌ Không phải thế mạnh | ✅ Autocomplete riêng | ✅ Tốt nhất trong nhóm này |
 | MCP / mở rộng tool | ❌ Chưa có | ✅ Có | ✅ Có | ⚠️ Tùy phiên bản/nền tảng |
 | @file/@folder, ngữ cảnh editor | ✅ Cơ bản | ✅ Phong phú hơn | ✅ Phong phú hơn | ✅ |
-| Tối ưu cho model yếu (Qwen Flash, ít token) | ✅ Skill định hướng + nạp tối đa 2 skill + JSON fallback | ⚠️ Dùng được nhưng prompt nặng hơn | ⚠️ Tùy cấu hình | ❌ Model của GitHub |
+| Tối ưu cho model yếu (Qwen Flash, ít token) | ✅ Core skill ngắn + metadata + tối đa 1 specialist (~0.9–1.5k token) + JSON fallback | ⚠️ Dùng được nhưng prompt nặng hơn | ⚠️ Tùy cấu hình | ❌ Model của GitHub |
 | Độ chín muồi / cộng đồng | ⚠️ Mới, chưa nghiệm thu máy công ty thật | ✅ Lớn, nhiều người dùng | ✅ Lớn | ✅ Lớn nhất |
 
 **Khi nào chọn VibeLor**: bạn bị khóa ở Visual Studio 2022, phải dùng gateway/Qwen nội bộ vì riêng tư hoặc chi phí, và muốn agent tự sửa/build/test với duyệt diff rõ ràng.
@@ -179,7 +181,7 @@ scripts/render-ui-images.py  Dựng lại ảnh minh họa docs/images từ layo
 dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
-19 test lõi: chuẩn hóa URL, diff, tạo/sửa/đọc/tìm file, chặn đường dẫn ngoài workspace, terminal, undo, duyệt từ chối, parse JSON tool-call, chọn skill, lưu key không dạng rõ, session.
+Hơn 50 test lõi: chuẩn hóa URL, candidate fallback + scrub secret/redirect, diff, tạo/sửa/đọc/tìm file, chặn đường dẫn ngoài workspace, terminal, undo, checkpoint nhiều file, duyệt từ chối, parse JSON tool-call, chọn skill mô hình Core + tối đa 1 specialist + metadata catalog + skill user tự thêm + seed đồng bộ, luật dự án `AGENTS.md`/`.vibelor/rules`, `@file`/`@folder`, lưu key không dạng rõ, session.
 
 ## Giới hạn thật (đọc trước khi kỳ vọng)
 
@@ -188,7 +190,7 @@ dotnet run --project tests\VibeLor.Tests -c Release
 - Chất lượng code do model quyết định phần lớn: Qwen 3.8 Flash yếu hơn Claude/GPT, skill + build/test tự sửa giúp giảm lỗi nhưng không biến model yếu thành model mạnh. Thay model ngon hơn chỉ đổi tên model trong Cài đặt.
 - Gợi ý inline tốn token theo mỗi lần gõ, mặc định tắt; chất lượng không bằng Copilot.
 - Agent chạy lệnh terminal theo chế độ duyệt; để `FullAuto` là giao toàn quyền chạy lệnh trong workspace, cân nhắc kỹ.
-- Chưa có: checkpoint nhiều file như Cline (hiện duyệt từng thay đổi + Undo từng file), @problems đầy đủ, MCP, tự commit git (cố ý không tự commit/push).
+- Chưa có: @problems đầy đủ, MCP, tự commit git (cố ý không tự commit/push). Checkpoint hiện là bản gọn theo lượt lưu ở `.vibelor/checkpoints/` (khôi phục toàn bộ file của lượt sửa gần nhất).
 
 ## Giấy phép
 

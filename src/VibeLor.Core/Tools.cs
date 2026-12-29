@@ -47,11 +47,14 @@ namespace VibeLor.Core
             return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full.Substring(root.Length) : full;
         }
 
-        private bool NeedApproval(string tool, string desc, FileChange change, bool isEdit)
+        /// Loại thay đổi được tick auto-approve thì làm luôn; không tick thì BẮT BUỘC
+        /// hỏi confirm người dùng trước từng thay đổi. Không có kênh hỏi (handler null)
+        /// thì chặn (fail-closed), tuyệt đối không tự duyệt ngầm.
+        private bool NeedApproval(string tool, string desc, FileChange change, ChangeKind kind)
         {
-            if (_s.Approval == ApprovalMode.FullAuto) return true;
-            if (_s.Approval == ApprovalMode.AutoEdit && isEdit) return true;
-            return _approval == null || _approval.Approve(tool, desc, change);
+            if (_s.IsAutoApproved(kind)) return true;
+            if (_approval == null) return false;
+            return _approval.Approve(tool, desc, change);
         }
 
         public ToolResult Execute(ToolCall call)
@@ -200,7 +203,8 @@ namespace VibeLor.Core
             var change = new FileChange { Path = Rel(full), OldContent = old, NewContent = content };
             change.Diff = UnifiedDiff.Create(change.Path, old ?? "", content);
             if (!NeedApproval(createOnly ? "create_file" : "write_file",
-                    (exists ? "Ghi đè " : "Tạo ") + change.Path, change, true))
+                    (exists ? "Ghi đè " : "Tạo ") + change.Path, change,
+                    exists ? ChangeKind.EditFile : ChangeKind.CreateFile))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
             Checkpoints.RecordBeforeChange(change.Path, old);
             Directory.CreateDirectory(Path.GetDirectoryName(full));
@@ -236,7 +240,7 @@ namespace VibeLor.Core
                 : content.Substring(0, idx) + newText + content.Substring(idx + oldText.Length);
             var change = new FileChange { Path = Rel(full), OldContent = content, NewContent = updated };
             change.Diff = UnifiedDiff.Create(change.Path, content, updated);
-            if (!NeedApproval("edit_file", "Sửa " + change.Path, change, true))
+            if (!NeedApproval("edit_file", "Sửa " + change.Path, change, ChangeKind.EditFile))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
             Checkpoints.RecordBeforeChange(change.Path, content);
             File.WriteAllText(full, updated, new UTF8Encoding(false));
@@ -252,9 +256,8 @@ namespace VibeLor.Core
             string old = File.ReadAllText(full);
             var change = new FileChange { Path = Rel(full), OldContent = old, NewContent = "", Deleted = true };
             change.Diff = UnifiedDiff.Create(change.Path, old, "");
-            // Xóa luôn hỏi, kể cả AutoEdit
-            if (_s.Approval != ApprovalMode.FullAuto && _approval != null &&
-                !_approval.Approve("delete_file", "XÓA " + change.Path, change))
+            // Xóa chỉ tự duyệt khi user tick riêng AutoApproveDeleteFile (hoặc FullAuto)
+            if (!NeedApproval("delete_file", "XÓA " + change.Path, change, ChangeKind.DeleteFile))
                 throw new Exception("Người dùng từ chối xóa " + change.Path);
             Checkpoints.RecordBeforeChange(change.Path, old);
             File.Delete(full);
@@ -281,7 +284,7 @@ namespace VibeLor.Core
         {
             string command = (string)args["command"];
             if (string.IsNullOrWhiteSpace(command)) throw new Exception("Thiếu command.");
-            if (!NeedApproval("run_terminal", "Chạy lệnh: " + command, null, false))
+            if (!NeedApproval("run_terminal", "Chạy lệnh: " + command, null, ChangeKind.Terminal))
                 throw new Exception("Người dùng từ chối chạy lệnh.");
             bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
             return RunProcess(isWindows ? "cmd.exe" : "/bin/bash",
@@ -294,7 +297,7 @@ namespace VibeLor.Core
             string target = (string)args["target"];
             string config = (string)args["configuration"] ?? "Debug";
             if (!NeedApproval(test ? "run_tests" : "build_solution",
-                    (test ? "Chạy test " : "Build ") + (target ?? "solution"), null, false))
+                    (test ? "Chạy test " : "Build ") + (target ?? "solution"), null, ChangeKind.BuildTest))
                 throw new Exception("Người dùng từ chối.");
             string cmd;
             if (!string.IsNullOrWhiteSpace(target))

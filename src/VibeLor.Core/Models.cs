@@ -3,7 +3,10 @@ using System.Collections.Generic;
 
 namespace VibeLor.Core
 {
-    public enum ApprovalMode { Ask, AutoEdit, FullAuto }
+    public enum ApprovalMode { Ask, AutoEdit, FullAuto, Custom }
+    /// Loại thay đổi agent có thể làm; user tick auto-approve riêng từng loại (kiểu Cline).
+    /// Loại nào KHÔNG tick thì agent phải hỏi confirm trước TỪNG thay đổi loại đó.
+    public enum ChangeKind { EditFile, CreateFile, DeleteFile, Terminal, BuildTest }
     public enum AgentMode { Chat, Agent, Plan }
 
     public class AiSettings
@@ -19,6 +22,39 @@ namespace VibeLor.Core
         public int ContextWindow = 250000;
         public double Temperature = 0.2;
         public ApprovalMode Approval = ApprovalMode.Ask;
+        // Auto-approve từng loại thay đổi (tick trong Cài đặt > Quyền agent).
+        // Mặc định tắt hết = Ask: hỏi confirm trước mỗi thay đổi.
+        public bool AutoApproveEditFile = false;
+        public bool AutoApproveCreateFile = false;
+        public bool AutoApproveDeleteFile = false;
+        public bool AutoApproveTerminal = false;
+        public bool AutoApproveBuildTest = false;
+
+        /// Áp preset: Ask = không tự duyệt gì; AutoEdit = tự sửa+tạo file (xóa/lệnh/build vẫn hỏi);
+        /// FullAuto = tự duyệt mọi loại. Custom = giữ nguyên tick user chọn.
+        public void ApplyApprovalPreset(ApprovalMode mode)
+        {
+            Approval = mode;
+            if (mode == ApprovalMode.Custom) return;
+            AutoApproveEditFile = mode != ApprovalMode.Ask;
+            AutoApproveCreateFile = mode != ApprovalMode.Ask;
+            AutoApproveDeleteFile = mode == ApprovalMode.FullAuto;
+            AutoApproveTerminal = mode == ApprovalMode.FullAuto;
+            AutoApproveBuildTest = mode == ApprovalMode.FullAuto;
+        }
+
+        public bool IsAutoApproved(ChangeKind kind)
+        {
+            switch (kind)
+            {
+                case ChangeKind.EditFile: return AutoApproveEditFile;
+                case ChangeKind.CreateFile: return AutoApproveCreateFile;
+                case ChangeKind.DeleteFile: return AutoApproveDeleteFile;
+                case ChangeKind.Terminal: return AutoApproveTerminal;
+                case ChangeKind.BuildTest: return AutoApproveBuildTest;
+                default: return false;
+            }
+        }
         public AgentMode Mode = AgentMode.Agent;
         public string ProxyMode = "system"; // system|manual|off
         public string ProxyUrl = "";

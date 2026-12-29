@@ -1,15 +1,17 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using Newtonsoft.Json.Linq;
 using VibeLor.Core;
 
 namespace VibeLor.VS2022
 {
     /// <summary>Cài đặt API OpenAI-compatible như bản Report Studio.
     /// Key mã hóa DPAPI, chỉ gọi Base URL người dùng nhập, không telemetry.
-    /// Layout: 3 thẻ section (API / Quyền agent / Mạng & riêng tư), footer cố định.</summary>
+    /// Layout: 3 thẻ section (API / Quyền agent / Mạng & riêng tư), footer 2 tầng (trạng thái + nút).</summary>
     internal class SettingsWindow : Window
     {
         private readonly AiSettings _s;
@@ -20,17 +22,42 @@ namespace VibeLor.VS2022
         private ComboBox _reasoning, _proxyMode, _approval;
         private TextBox _maxTokens, _context, _temperature, _maxSteps;
         private CheckBox _inline, _nativeTools, _showKey;
+        private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest;
+        private bool _syncingApproval;
+        private Button _testBtn, _modelsBtn, _saveBtn;
         private TextBlock _status;
+        private CancellationTokenSource _opCts;
+        private string _testedResolvedBaseUrl;
 
         public SettingsWindow(AiSettings settings, Storage storage)
         {
-            _s = settings; _storage = storage;
+            _s = settings;
+            _storage = storage;
+            _testedResolvedBaseUrl = settings.ResolvedBaseUrl ?? "";
             Title = "VibeLor — Cài đặt";
-            Width = 660; Height = 740;
-            MinWidth = 520; MinHeight = 480;
+            Width = 660;
+            Height = 740;
+            MinWidth = 440;
+            MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Closed += OnWindowClosed;
             Theme.ToolWindow(this);
             Build();
+        }
+
+        private void OnWindowClosed(object sender, EventArgs e)
+        {
+            CancelPendingOp();
+        }
+
+        private void CancelPendingOp()
+        {
+            if (_opCts != null)
+            {
+                try { _opCts.Cancel(); } catch { }
+                _opCts.Dispose();
+                _opCts = null;
+            }
         }
 
         private void Build()
@@ -47,32 +74,39 @@ namespace VibeLor.VS2022
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
 
-            // Footer: trạng thái + nút
-            var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
-            var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var test = Theme.Button("Kiểm tra kết nối");
-            var models = Theme.Button("Tải model");
-            var cancel = Theme.Button("Hủy");
-            cancel.IsCancel = true;
-            var save = Theme.Button("Lưu", true);
-            save.IsDefault = true;
-            save.Margin = new Thickness(0);
-            test.Click += async (s, e) => await TestAsync();
-            models.Click += async (s, e) => await LoadModelsAsync();
-            cancel.Click += (s, e) => Close();
-            save.Click += (s, e) => { Apply(); _storage.SaveSettings(_s); Close(); };
-            buttons.Children.Add(test); buttons.Children.Add(models);
-            buttons.Children.Add(cancel); buttons.Children.Add(save);
-            DockPanel.SetDock(buttons, Dock.Right);
-            footer.Children.Add(buttons);
+            // Footer 2 tầng: dòng trạng thái toàn chiều rộng phía trên, hàng nút WrapPanel bên dưới
+            var footer = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
             _status = Theme.Text("", 12, false, true);
-            _status.VerticalAlignment = VerticalAlignment.Center;
-            _status.Margin = new Thickness(2, 0, 10, 0);
+            _status.Margin = new Thickness(2, 0, 2, 8);
+            _status.MaxHeight = 56;
+            _status.TextTrimming = TextTrimming.CharacterEllipsis;
+            _status.Visibility = Visibility.Collapsed;
             footer.Children.Add(_status);
+
+            var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            _testBtn = Theme.Button("Kiểm tra kết nối");
+            _testBtn.Margin = new Thickness(0, 0, 6, 4);
+            _modelsBtn = Theme.Button("Tải model");
+            _modelsBtn.Margin = new Thickness(0, 0, 6, 4);
+            var cancel = Theme.Button("Hủy");
+            cancel.Margin = new Thickness(0, 0, 6, 4);
+            cancel.IsCancel = true;
+            _saveBtn = Theme.Button("Lưu", true);
+            _saveBtn.IsDefault = true;
+            _saveBtn.Margin = new Thickness(0, 0, 0, 4);
+            _testBtn.Click += (s, e) => FireAndObserve(TestAsync());
+            _modelsBtn.Click += (s, e) => FireAndObserve(LoadModelsAsync());
+            cancel.Click += (s, e) => { DialogResult = false; Close(); };
+            _saveBtn.Click += OnSaveClick;
+            buttons.Children.Add(_testBtn);
+            buttons.Children.Add(_modelsBtn);
+            buttons.Children.Add(cancel);
+            buttons.Children.Add(_saveBtn);
+            footer.Children.Add(buttons);
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            var panel = new StackPanel();
+            var panel = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -99,32 +133,34 @@ namespace VibeLor.VS2022
                 _apiKeyVisible.Text = _apiKey.Password;
                 _apiKey.Visibility = Visibility.Collapsed;
                 _apiKeyVisible.Visibility = Visibility.Visible;
+                _apiKeyVisible.Focus();
+                _apiKeyVisible.CaretIndex = _apiKeyVisible.Text.Length;
             };
             _showKey.Unchecked += (s, e) =>
             {
                 _apiKey.Password = _apiKeyVisible.Text;
                 _apiKeyVisible.Visibility = Visibility.Collapsed;
                 _apiKey.Visibility = Visibility.Visible;
+                _apiKey.Focus();
             };
             api.Children.Add(_showKey);
             _model = Field(api, "Model", _s.Model, "Ví dụ qwen3.8-flash — bấm Tải model để xem gateway có gì");
             api.Children.Add(Label("Reasoning effort"));
             _reasoning = Theme.Combo(new[] { "low", "medium", "high", "(không gửi)" },
                 _s.ReasoningEffort == "low" ? 0 : _s.ReasoningEffort == "high" ? 2
-                : string.IsNullOrEmpty(_s.ReasoningEffort) ? 3 : 1);
+                : string.IsNullOrEmpty(_s.ReasoningEffort) ? 3 : 1, 160);
             _reasoning.HorizontalAlignment = HorizontalAlignment.Left;
-            _reasoning.MinWidth = 160;
             api.Children.Add(_reasoning);
 
-            // 4 số liệu xếp 2 cột cho gọn.
+            // 4 số liệu xếp 2 cột, căn đáy để textbox luôn thẳng hàng khi nhãn xuống 2 dòng.
             var grid = new Grid { Margin = new Thickness(0, 2, 0, 0) };
             grid.ColumnDefinitions.Add(new ColumnDefinition());
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
             grid.ColumnDefinitions.Add(new ColumnDefinition());
-            _maxTokens = GridField(grid, 0, 0, "Max output tokens mỗi lượt", _s.MaxOutputTokens.ToString());
-            _context = GridField(grid, 0, 2, "Context window (token)", _s.ContextWindow.ToString());
-            _temperature = GridField(grid, 1, 0, "Temperature", _s.Temperature.ToString("0.0"));
-            _maxSteps = GridField(grid, 1, 2, "Số bước agent tối đa", _s.MaxAgentSteps.ToString());
+            _maxTokens = GridField(grid, 0, 0, "Max output tokens mỗi lượt", _s.MaxOutputTokens.ToString(CultureInfo.InvariantCulture));
+            _context = GridField(grid, 0, 2, "Context window (token)", _s.ContextWindow.ToString(CultureInfo.InvariantCulture));
+            _temperature = GridField(grid, 1, 0, "Temperature", _s.Temperature.ToString("0.0", CultureInfo.InvariantCulture));
+            _maxSteps = GridField(grid, 1, 2, "Số bước agent tối đa", _s.MaxAgentSteps.ToString(CultureInfo.InvariantCulture));
             api.Children.Add(grid);
             _nativeTools = Theme.Check(
                 "Native tool-calling (tắt nếu gateway/model không hỗ trợ tools — tự dùng JSON fallback)",
@@ -134,13 +170,49 @@ namespace VibeLor.VS2022
             // ----- Thẻ 2: Quyền agent -----
             var rights = Section(panel, "Quyền agent", "Mức tự chủ của agent khi sửa file và chạy lệnh.");
             rights.Children.Add(Label("Chế độ duyệt"));
-            _approval = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto" }, (int)_s.Approval);
+            _approval = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
+                Math.Max(0, Math.Min(3, (int)_s.Approval)), 160);
             _approval.HorizontalAlignment = HorizontalAlignment.Left;
-            _approval.MinWidth = 160;
             rights.Children.Add(_approval);
-            var approvalHint = Theme.Hint("Ask = duyệt từng diff/lệnh · AutoEdit = tự sửa file, lệnh vẫn hỏi · FullAuto = tự làm hết (cân nhắc kỹ).");
+            var approvalHint = Theme.Hint("Ask = hỏi trước mọi thay đổi · AutoEdit = tự sửa/tạo file · FullAuto = tự làm hết (cân nhắc kỹ) · Custom = tick từng loại bên dưới. Loại nào không tick, agent phải hỏi confirm trước từng thay đổi loại đó.");
             approvalHint.Margin = new Thickness(0, 6, 0, 0);
             rights.Children.Add(approvalHint);
+            rights.Children.Add(Label("Tự động duyệt (auto-approve) từng loại thay đổi"));
+            _autoEdit = Theme.Check("Sửa file có sẵn (edit/ghi đè)", _s.AutoApproveEditFile);
+            _autoCreate = Theme.Check("Tạo file mới", _s.AutoApproveCreateFile);
+            _autoDelete = Theme.Check("Xóa file (cân nhắc kỹ)", _s.AutoApproveDeleteFile);
+            _autoTerminal = Theme.Check("Chạy lệnh terminal (cân nhắc kỹ)", _s.AutoApproveTerminal);
+            _autoBuildTest = Theme.Check("Build / chạy test", _s.AutoApproveBuildTest);
+            foreach (var cb in new[] { _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest })
+            {
+                cb.Margin = new Thickness(0, 2, 0, 2);
+                cb.Checked += (s2, e2) => OnApprovalTickChanged();
+                cb.Unchecked += (s2, e2) => OnApprovalTickChanged();
+                rights.Children.Add(cb);
+            }
+            _approval.SelectionChanged += (s2, e2) =>
+            {
+                if (_syncingApproval || _approval.SelectedIndex < 0) return;
+                var tmp = new AiSettings
+                {
+                    AutoApproveEditFile = _autoEdit.IsChecked == true,
+                    AutoApproveCreateFile = _autoCreate.IsChecked == true,
+                    AutoApproveDeleteFile = _autoDelete.IsChecked == true,
+                    AutoApproveTerminal = _autoTerminal.IsChecked == true,
+                    AutoApproveBuildTest = _autoBuildTest.IsChecked == true
+                };
+                tmp.ApplyApprovalPreset((ApprovalMode)_approval.SelectedIndex);
+                _syncingApproval = true;
+                try
+                {
+                    _autoEdit.IsChecked = tmp.AutoApproveEditFile;
+                    _autoCreate.IsChecked = tmp.AutoApproveCreateFile;
+                    _autoDelete.IsChecked = tmp.AutoApproveDeleteFile;
+                    _autoTerminal.IsChecked = tmp.AutoApproveTerminal;
+                    _autoBuildTest.IsChecked = tmp.AutoApproveBuildTest;
+                }
+                finally { _syncingApproval = false; }
+            };
             _inline = Theme.Check("Gợi ý code inline khi gõ (kiểu Copilot, Tab nhận / Esc bỏ — tốn token, mặc định tắt)",
                 _s.InlineCompletion);
             rights.Children.Add(_inline);
@@ -149,11 +221,12 @@ namespace VibeLor.VS2022
             var net = Section(panel, "Mạng / riêng tư", "Không telemetry, không analytics, không gửi dữ liệu đi nơi khác.");
             net.Children.Add(Label("Proxy"));
             _proxyMode = Theme.Combo(new[] { "system", "manual", "off" },
-                _s.ProxyMode == "manual" ? 1 : _s.ProxyMode == "off" ? 2 : 0);
+                _s.ProxyMode == "manual" ? 1 : _s.ProxyMode == "off" ? 2 : 0, 160);
             _proxyMode.HorizontalAlignment = HorizontalAlignment.Left;
-            _proxyMode.MinWidth = 160;
             net.Children.Add(_proxyMode);
             _proxyUrl = Field(net, "Proxy URL (khi chọn manual)", _s.ProxyUrl, null);
+            _proxyUrl.IsEnabled = _proxyMode.SelectedIndex == 1;
+            _proxyMode.SelectionChanged += (s, e) => { _proxyUrl.IsEnabled = _proxyMode.SelectedIndex == 1; };
             _extraHeaders = Field(net, "Header phụ JSON (không ghi đè Authorization)", _s.ExtraHeadersJson, null);
             _skillsFolder = Field(net, "Thư mục skill .md bổ sung", _s.SkillsFolder,
                 "Thả file .md vào đây để dạy agent thêm, không sửa code.");
@@ -165,7 +238,6 @@ namespace VibeLor.VS2022
             Content = root;
         }
 
-        /// <summary>Thẻ section: tiêu đề + mô tả + nội dung, trả StackPanel để thêm field.</summary>
         private static StackPanel Section(StackPanel parent, string title, string description)
         {
             var card = Theme.Card();
@@ -205,7 +277,7 @@ namespace VibeLor.VS2022
         {
             while (grid.RowDefinitions.Count <= row)
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var cell = new StackPanel();
+            var cell = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom };
             cell.Children.Add(Label(label));
             var tb = Theme.Input();
             tb.Text = value ?? "";
@@ -219,65 +291,209 @@ namespace VibeLor.VS2022
         private void SetStatus(string text, bool isError)
         {
             _status.Text = text;
+            _status.ToolTip = text;
+            _status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
             _status.Opacity = 1;
             if (isError) _status.Foreground = Theme.Danger;
             else Theme.Fg(_status, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
         }
 
-        private void Apply()
+        private void SetBusy(bool busy)
+        {
+            _testBtn.IsEnabled = !busy;
+            _modelsBtn.IsEnabled = !busy;
+            _saveBtn.IsEnabled = !busy;
+        }
+
+        private static void FireAndObserve(Task task)
+        {
+            var ignored = task.ContinueWith(t => { var ex = t.Exception; }, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
+
+        private bool ValidateExtraHeaders(out string error)
+        {
+            error = null;
+            string raw = (_extraHeaders.Text ?? "").Trim();
+            if (raw.Length == 0) return true;
+            try
+            {
+                JObject.Parse(raw);
+                return true;
+            }
+            catch
+            {
+                error = "Lỗi: Header phụ không phải JSON object hợp lệ (ví dụ {\"X-Team\":\"abc\"}).";
+                return false;
+            }
+        }
+
+        private void OnApprovalTickChanged()
+        {
+            if (_syncingApproval || _approval == null) return;
+            _syncingApproval = true;
+            try { _approval.SelectedIndex = (int)ApprovalMode.Custom; }
+            finally { _syncingApproval = false; }
+        }
+
+        private AiSettings BuildDraft()
         {
             string newBase = ApiClient.NormalizeBaseUrl(_baseUrl.Text);
-            // Đổi origin thì endpoint đã nhớ của origin cũ không còn giá trị
+            string resolved = _testedResolvedBaseUrl ?? "";
             if (!string.Equals(newBase, ApiClient.NormalizeBaseUrl(_s.BaseUrl), StringComparison.OrdinalIgnoreCase) &&
-                _s.ResolvedBaseUrl.Length > 0 &&
-                !_s.ResolvedBaseUrl.StartsWith(newBase, StringComparison.OrdinalIgnoreCase))
-                _s.ResolvedBaseUrl = "";
-            _s.BaseUrl = newBase;
-            _s.ApiKey = _showKey.IsChecked == true ? _apiKeyVisible.Text : _apiKey.Password;
-            _s.Model = _model.Text.Trim();
-            _s.ReasoningEffort = _reasoning.SelectedIndex == 3 ? "" : (string)_reasoning.SelectedItem;
+                resolved.Length > 0 &&
+                !resolved.StartsWith(newBase, StringComparison.OrdinalIgnoreCase))
+                resolved = "";
+
+            var draft = new AiSettings
+            {
+                BaseUrl = newBase,
+                ResolvedBaseUrl = resolved,
+                ApiKey = _showKey.IsChecked == true ? _apiKeyVisible.Text : _apiKey.Password,
+                Model = _model.Text.Trim(),
+                ReasoningEffort = _reasoning.SelectedIndex == 3 ? "" : (string)_reasoning.SelectedItem,
+                MaxOutputTokens = _s.MaxOutputTokens,
+                ContextWindow = _s.ContextWindow,
+                Temperature = _s.Temperature,
+                MaxAgentSteps = _s.MaxAgentSteps,
+                NativeToolCalling = _nativeTools.IsChecked == true,
+                Approval = (ApprovalMode)Math.Max(0, Math.Min(3, _approval.SelectedIndex)),
+                AutoApproveEditFile = _autoEdit.IsChecked == true,
+                AutoApproveCreateFile = _autoCreate.IsChecked == true,
+                AutoApproveDeleteFile = _autoDelete.IsChecked == true,
+                AutoApproveTerminal = _autoTerminal.IsChecked == true,
+                AutoApproveBuildTest = _autoBuildTest.IsChecked == true,
+                Mode = _s.Mode,
+                InlineCompletion = _inline.IsChecked == true,
+                InlineDebounceMs = _s.InlineDebounceMs,
+                TerminalTimeoutSeconds = _s.TerminalTimeoutSeconds,
+                ProxyMode = (string)_proxyMode.SelectedItem,
+                ProxyUrl = _proxyUrl.Text.Trim(),
+                ExtraHeadersJson = _extraHeaders.Text.Trim(),
+                SkillsFolder = _skillsFolder.Text.Trim(),
+                Language = _s.Language
+            };
+
             int n;
-            if (int.TryParse(_maxTokens.Text, out n)) _s.MaxOutputTokens = Math.Max(256, Math.Min(65536, n));
-            if (int.TryParse(_context.Text, out n)) _s.ContextWindow = Math.Max(8000, n);
+            if (int.TryParse(_maxTokens.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                draft.MaxOutputTokens = Math.Max(256, Math.Min(65536, n));
+            if (int.TryParse(_context.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                draft.ContextWindow = Math.Max(8000, n);
             double d;
-            if (double.TryParse(_temperature.Text, out d)) _s.Temperature = Math.Max(0, Math.Min(2, d));
-            if (int.TryParse(_maxSteps.Text, out n)) _s.MaxAgentSteps = Math.Max(1, Math.Min(200, n));
-            _s.NativeToolCalling = _nativeTools.IsChecked == true;
-            _s.Approval = (ApprovalMode)_approval.SelectedIndex;
-            _s.InlineCompletion = _inline.IsChecked == true;
-            _s.ProxyMode = (string)_proxyMode.SelectedItem;
-            _s.ProxyUrl = _proxyUrl.Text.Trim();
-            _s.ExtraHeadersJson = _extraHeaders.Text.Trim();
-            _s.SkillsFolder = _skillsFolder.Text.Trim();
+            string tempText = (_temperature.Text ?? "").Trim().Replace(',', '.');
+            if (double.TryParse(tempText, NumberStyles.Float, CultureInfo.InvariantCulture, out d))
+                draft.Temperature = Math.Max(0, Math.Min(2, d));
+            if (int.TryParse(_maxSteps.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                draft.MaxAgentSteps = Math.Max(1, Math.Min(200, n));
+            return draft;
+        }
+
+        private void CopyToLive(AiSettings draft)
+        {
+            _s.BaseUrl = draft.BaseUrl;
+            _s.ResolvedBaseUrl = draft.ResolvedBaseUrl;
+            _s.ApiKey = draft.ApiKey;
+            _s.Model = draft.Model;
+            _s.ReasoningEffort = draft.ReasoningEffort;
+            _s.MaxOutputTokens = draft.MaxOutputTokens;
+            _s.ContextWindow = draft.ContextWindow;
+            _s.Temperature = draft.Temperature;
+            _s.MaxAgentSteps = draft.MaxAgentSteps;
+            _s.NativeToolCalling = draft.NativeToolCalling;
+            _s.Approval = draft.Approval;
+            _s.AutoApproveEditFile = draft.AutoApproveEditFile;
+            _s.AutoApproveCreateFile = draft.AutoApproveCreateFile;
+            _s.AutoApproveDeleteFile = draft.AutoApproveDeleteFile;
+            _s.AutoApproveTerminal = draft.AutoApproveTerminal;
+            _s.AutoApproveBuildTest = draft.AutoApproveBuildTest;
+            _s.InlineCompletion = draft.InlineCompletion;
+            _s.ProxyMode = draft.ProxyMode;
+            _s.ProxyUrl = draft.ProxyUrl;
+            _s.ExtraHeadersJson = draft.ExtraHeadersJson;
+            _s.SkillsFolder = draft.SkillsFolder;
+        }
+
+        private void OnSaveClick(object sender, RoutedEventArgs e)
+        {
+            string err;
+            if (!ValidateExtraHeaders(out err))
+            {
+                SetStatus(err, true);
+                return;
+            }
+            CancelPendingOp();
+            var draft = BuildDraft();
+            CopyToLive(draft);
+            _storage.SaveSettings(_s);
+            DialogResult = true;
+            Close();
         }
 
         private async Task TestAsync()
         {
-            Apply();
-            SetStatus("Đang kiểm tra…", false);
+            string err;
+            if (!ValidateExtraHeaders(out err)) { SetStatus(err, true); return; }
+            CancelPendingOp();
+            var cts = new CancellationTokenSource();
+            _opCts = cts;
+            var draft = BuildDraft();
+            SetBusy(true);
+            SetStatus("Đang kiểm tra kết nối…", false);
             try
             {
-                var client = new ApiClient(_s);
-                SetStatus(await client.TestConnectionAsync(CancellationToken.None), false);
-                _storage.SaveSettings(_s);
+                var client = new ApiClient(draft);
+                string result = await client.TestConnectionAsync(cts.Token);
+                if (!cts.IsCancellationRequested)
+                {
+                    _testedResolvedBaseUrl = draft.ResolvedBaseUrl;
+                    SetStatus(result, false);
+                }
             }
-            catch (Exception ex) { SetStatus("Lỗi: " + ex.Message, true); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (!cts.IsCancellationRequested) SetStatus("Lỗi: " + ex.Message, true);
+            }
+            finally
+            {
+                if (_opCts == cts) { _opCts = null; SetBusy(false); }
+                cts.Dispose();
+            }
         }
 
         private async Task LoadModelsAsync()
         {
-            Apply();
-            SetStatus("Đang tải model…", false);
+            string err;
+            if (!ValidateExtraHeaders(out err)) { SetStatus(err, true); return; }
+            CancelPendingOp();
+            var cts = new CancellationTokenSource();
+            _opCts = cts;
+            var draft = BuildDraft();
+            SetBusy(true);
+            SetStatus("Đang tải danh sách model…", false);
             try
             {
-                var client = new ApiClient(_s);
-                var models = await client.ListModelsAsync(CancellationToken.None);
-                SetStatus(models.Count == 0 ? "Gateway không trả model nào."
-                    : "Model: " + string.Join(", ", models), false);
-                if (models.Count > 0 && string.IsNullOrWhiteSpace(_model.Text)) _model.Text = models[0];
-                _storage.SaveSettings(_s); // nhớ ResolvedBaseUrl vừa dò được
+                var client = new ApiClient(draft);
+                var models = await client.ListModelsAsync(cts.Token);
+                if (!cts.IsCancellationRequested)
+                {
+                    _testedResolvedBaseUrl = draft.ResolvedBaseUrl;
+                    SetStatus(models.Count == 0 ? "Gateway không trả model nào."
+                        : "Model (" + models.Count + "): " + string.Join(", ", models), false);
+                    if (models.Count > 0 && string.IsNullOrWhiteSpace(_model.Text))
+                        _model.Text = models[0];
+                }
             }
-            catch (Exception ex) { SetStatus("Lỗi: " + ex.Message, true); }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                if (!cts.IsCancellationRequested) SetStatus("Lỗi: " + ex.Message, true);
+            }
+            finally
+            {
+                if (_opCts == cts) { _opCts = null; SetBusy(false); }
+                cts.Dispose();
+            }
         }
     }
 }

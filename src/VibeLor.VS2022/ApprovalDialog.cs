@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
-using System.Windows.Media;
+using Microsoft.VisualStudio.Shell;
 using VibeLor.Core;
 
 namespace VibeLor.VS2022
@@ -15,19 +15,25 @@ namespace VibeLor.VS2022
         public ApprovalDialog(string toolName, string description, FileChange change)
         {
             bool isDelete = change != null && change.Deleted;
+            bool hasDiff = change != null && !string.IsNullOrEmpty(change.Diff);
             Title = "VibeLor — Duyệt thay đổi";
-            Width = 880; Height = 580;
-            MinWidth = 560; MinHeight = 380;
+            Width = 880;
+            Height = 580;
+            MinWidth = 420;
+            MinHeight = 320;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Theme.ToolWindow(this);
 
             var root = new DockPanel { Margin = new Thickness(14, 12, 14, 14) };
 
-            // Header: mô tả + chip tool/file + thống kê diff
+            // Header: Grid 2 cột (* + Auto) để mô tả dài tự xuống dòng, không đẩy chip tool ra khỏi khung
             var header = new StackPanel { Margin = new Thickness(2, 0, 0, 10) };
-            var titleRow = new DockPanel();
-            var title = Theme.Text(description, 14, true);
+            var titleRow = new Grid();
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var title = Theme.Text(description ?? "", 14, true);
             title.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(title, 0);
             titleRow.Children.Add(title);
             if (!string.IsNullOrEmpty(toolName))
             {
@@ -39,7 +45,7 @@ namespace VibeLor.VS2022
                     CornerRadius = new CornerRadius(9),
                     Padding = new Thickness(8, 2, 8, 3),
                     Margin = new Thickness(10, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
                     Child = new TextBlock
                     {
                         Text = toolName,
@@ -48,28 +54,33 @@ namespace VibeLor.VS2022
                         Foreground = Theme.Accent
                     }
                 };
-                DockPanel.SetDock(chip, Dock.Right);
+                Grid.SetColumn(chip, 1);
                 titleRow.Children.Add(chip);
             }
             header.Children.Add(titleRow);
 
-            string body = change != null ? change.Diff : description;
-            int added = 0, removed = 0;
-            foreach (var line in (body ?? "").Replace("\r\n", "\n").Split('\n'))
-            {
-                if (line.StartsWith("+") && !line.StartsWith("+++")) added++;
-                else if (line.StartsWith("-") && !line.StartsWith("---")) removed++;
-            }
-            var meta = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
+            string body = hasDiff ? change.Diff : (description ?? "");
+            int added, removed;
+            Theme.CountDiffStats(hasDiff ? body : "", out added, out removed);
+
+            // WrapPanel để đường dẫn dài không cắt mất thống kê +thêm/-bớt và cảnh báo xóa
+            var meta = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 5, 0, 0) };
             if (change != null && !string.IsNullOrEmpty(change.Path))
             {
                 var path = Theme.Text(change.Path, 12, false, true);
                 path.FontFamily = Theme.CodeFont;
+                path.Margin = new Thickness(0, 0, 10, 2);
                 meta.Children.Add(path);
             }
             if (added > 0 || removed > 0)
             {
-                var stats = new TextBlock { FontSize = 12, FontFamily = Theme.UiFont, Margin = new Thickness(10, 0, 0, 0) };
+                var stats = new TextBlock
+                {
+                    FontSize = 12,
+                    FontFamily = Theme.UiFont,
+                    Margin = new Thickness(0, 0, 10, 2),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
                 stats.Inlines.Add(new Run("+" + added) { Foreground = Theme.Success, FontWeight = FontWeights.SemiBold });
                 stats.Inlines.Add(new Run("  −" + removed) { Foreground = Theme.Danger, FontWeight = FontWeights.SemiBold });
                 meta.Children.Add(stats);
@@ -78,10 +89,10 @@ namespace VibeLor.VS2022
             {
                 var warn = Theme.Text("File sẽ bị xóa — vẫn hoàn tác được bằng Undo.", 12, true);
                 warn.Foreground = Theme.Danger;
-                warn.Margin = new Thickness(10, 0, 0, 0);
+                warn.Margin = new Thickness(0, 0, 0, 2);
                 meta.Children.Add(warn);
             }
-            header.Children.Add(meta);
+            if (meta.Children.Count > 0) header.Children.Add(meta);
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
 
@@ -102,54 +113,33 @@ namespace VibeLor.VS2022
             footer.Children.Add(buttons);
             var keys = Theme.Text("Enter = " + (isDelete ? "xóa" : "áp dụng") + " · Esc = từ chối", 11.5, false, true);
             keys.VerticalAlignment = VerticalAlignment.Center;
+            keys.Margin = new Thickness(0, 0, 10, 0);
             footer.Children.Add(keys);
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            // Diff: số dòng + nền tint xanh/đỏ theo dòng
+            // Nội dung diff (có số dòng + nền tint xanh/đỏ) hoặc mô tả lệnh (xuống dòng để dễ đọc)
             var text = new TextBlock
             {
                 FontFamily = Theme.CodeFont,
                 FontSize = 12,
                 LineHeight = 17,
-                TextWrapping = TextWrapping.NoWrap,
+                TextWrapping = hasDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
                 Padding = new Thickness(10, 8, 10, 8)
             };
             Theme.Fg(text, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-            string[] lines = (body ?? "").Replace("\r\n", "\n").Split('\n');
-            for (int i = 0; i < lines.Length; i++)
-            {
-                string line = lines[i];
-                var gutter = new Run((i + 1).ToString().PadLeft(4) + "  ") { Foreground = Brushes.Gray };
-                gutter.Foreground = new SolidColorBrush(Color.FromArgb(0x99, 0x80, 0x80, 0x80));
-                text.Inlines.Add(gutter);
-                var run = new Run(line.Length == 0 ? " " : line);
-                if (line.StartsWith("+") && !line.StartsWith("+++"))
-                {
-                    run.Foreground = Theme.Success;
-                    run.Background = Theme.DiffAddBg;
-                }
-                else if (line.StartsWith("-") && !line.StartsWith("---"))
-                {
-                    run.Foreground = Theme.Danger;
-                    run.Background = Theme.DiffDelBg;
-                }
-                else if (line.StartsWith("@@"))
-                {
-                    run.Foreground = Theme.Accent;
-                    run.FontWeight = FontWeights.SemiBold;
-                }
-                text.Inlines.Add(run);
-                if (i < lines.Length - 1) text.Inlines.Add(new LineBreak());
-            }
+            if (hasDiff) Theme.RenderDiffLines(text, body, true);
+            else text.Text = body;
+
             var card = Theme.Card();
             card.Margin = new Thickness(0);
             card.Padding = new Thickness(0);
+            card.ContextMenu = Theme.CopyMenu(() => body);
             card.Child = new ScrollViewer
             {
                 Content = text,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+                HorizontalScrollBarVisibility = hasDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
             };
             root.Children.Add(card);
             Content = root;
@@ -158,6 +148,12 @@ namespace VibeLor.VS2022
         public static bool Ask(string toolName, string description, FileChange change)
         {
             var dlg = new ApprovalDialog(toolName, description, change);
+            var owner = Application.Current != null ? Application.Current.MainWindow : null;
+            if (owner != null && owner.IsLoaded)
+            {
+                dlg.Owner = owner;
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
             dlg.ShowDialog();
             return dlg.Approved;
         }
@@ -167,9 +163,13 @@ namespace VibeLor.VS2022
     {
         public bool Approve(string toolName, string description, FileChange change)
         {
-            bool result = false;
-            Application.Current.Dispatcher.Invoke(() => { result = ApprovalDialog.Ask(toolName, description, change); });
-            return result;
+            if (ThreadHelper.CheckAccess())
+                return ApprovalDialog.Ask(toolName, description, change);
+            return ThreadHelper.JoinableTaskFactory.Run(async () =>
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                return ApprovalDialog.Ask(toolName, description, change);
+            });
         }
     }
 }

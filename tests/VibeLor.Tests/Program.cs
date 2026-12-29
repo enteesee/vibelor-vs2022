@@ -42,7 +42,7 @@ class Program
             Check("diff", diff.Contains("-two") && diff.Contains("+TWO"), diff);
 
             // Tools: create/edit/read/search/undo, path escape blocked
-            var settings = new AiSettings { Approval = ApprovalMode.FullAuto };
+            var settings = new AiSettings(); settings.ApplyApprovalPreset(ApprovalMode.FullAuto);
             var host = new FakeHost { WorkspaceRoot = root };
             var tools = new ToolExecutor(settings, host, null);
             var create = tools.Execute(new ToolCall { Id = "1", Name = "create_file", ArgumentsJson = "{\"path\":\"src/Hello.cs\",\"content\":\"class Hello { string Name = \\\"old\\\"; }\"}" });
@@ -68,14 +68,108 @@ class Program
             var rejected = askTools.Execute(new ToolCall { Id = "8", Name = "write_file", ArgumentsJson = "{\"path\":\"x.txt\",\"content\":\"y\"}" });
             Check("approval-reject", rejected.IsError && !File.Exists(Path.Combine(root, "x.txt")), rejected.Output);
 
+            // ---- Auto-approve tick từng loại: tick loại nào tự làm loại đó,
+            // không tick thì hỏi confirm trước từng thay đổi; không kênh hỏi = chặn ----
+            var tick = new AiSettings { Approval = ApprovalMode.Custom, AutoApproveEditFile = true };
+            var tickTools = new ToolExecutor(tick, host, new RejectAll());
+            var tickEdit = tickTools.Execute(new ToolCall { Id = "t1", Name = "edit_file", ArgumentsJson = "{\"path\":\"src/Hello.cs\",\"old_text\":\"\\\"old\\\"\",\"new_text\":\"\\\"tick\\\"\"}" });
+            Check("autoapprove-edit-ticked", !tickEdit.IsError, tickEdit.Output);
+            var tickCreate = tickTools.Execute(new ToolCall { Id = "t2", Name = "create_file", ArgumentsJson = "{\"path\":\"nope.txt\",\"content\":\"x\"}" });
+            Check("autoapprove-create-unticked-asks", tickCreate.IsError && !File.Exists(Path.Combine(root, "nope.txt")), tickCreate.Output);
+            var tickTerm = tickTools.Execute(new ToolCall { Id = "t3", Name = "run_terminal", ArgumentsJson = "{\"command\":\"echo should-not-run\"}" });
+            Check("autoapprove-terminal-unticked-asks", tickTerm.IsError && !tickTerm.Output.Contains("should-not-run"), tickTerm.Output);
+            File.WriteAllText(Path.Combine(root, "del.txt"), "xoa");
+            var tickDel = tickTools.Execute(new ToolCall { Id = "t4", Name = "delete_file", ArgumentsJson = "{\"path\":\"del.txt\"}" });
+            Check("autoapprove-delete-unticked-asks", tickDel.IsError && File.Exists(Path.Combine(root, "del.txt")), tickDel.Output);
+            tick.AutoApproveDeleteFile = true;
+            var tickDel2 = tickTools.Execute(new ToolCall { Id = "t5", Name = "delete_file", ArgumentsJson = "{\"path\":\"del.txt\"}" });
+            Check("autoapprove-delete-ticked", !tickDel2.IsError && !File.Exists(Path.Combine(root, "del.txt")), tickDel2.Output);
+            var noHandler = new ToolExecutor(new AiSettings(), host, null);
+            var blocked = noHandler.Execute(new ToolCall { Id = "t6", Name = "write_file", ArgumentsJson = "{\"path\":\"blocked.txt\",\"content\":\"x\"}" });
+            Check("approval-no-handler-fail-closed", blocked.IsError && !File.Exists(Path.Combine(root, "blocked.txt")), blocked.Output);
+            var preset = new AiSettings(); preset.ApplyApprovalPreset(ApprovalMode.AutoEdit);
+            Check("preset-autoedit", preset.IsAutoApproved(ChangeKind.EditFile) && preset.IsAutoApproved(ChangeKind.CreateFile) &&
+                !preset.IsAutoApproved(ChangeKind.DeleteFile) && !preset.IsAutoApproved(ChangeKind.Terminal) &&
+                !preset.IsAutoApproved(ChangeKind.BuildTest));
+            preset.ApplyApprovalPreset(ApprovalMode.Ask);
+            Check("preset-ask-none", !preset.IsAutoApproved(ChangeKind.EditFile) && !preset.IsAutoApproved(ChangeKind.Terminal));
+
             // JSON tool-call fallback parsing
             var parsed = Agent.ParseJsonToolCall("```json\n{\"tool\":\"read_file\",\"args\":{\"path\":\"a.cs\"}}\n```");
             Check("json-toolcall", parsed != null && parsed.Name == "read_file");
             Check("json-toolcall-none", Agent.ParseJsonToolCall("chỉ là text") == null);
 
-            // Skills select
-            var skills = SkillLibrary.Select("sửa lỗi exception C# WPF", "");
-            Check("skill-select", skills.Count >= 1 && skills.Count <= 2);
+            // Skills select (mô hình Cline/Continue: core luôn có, tối đa 1 specialist, metadata catalog gọn)
+            var selMatched = SkillLibrary.SelectWithMetadata("sửa lỗi exception null crash", "");
+            Check("skill-core-always", selMatched.Core.Count == 1 && selMatched.Core[0].Id == "core");
+            Check("skill-specialist-debug", selMatched.Specialist != null && selMatched.Specialist.Id == "debug",
+                selMatched.Specialist != null ? selMatched.Specialist.Id : "null");
+
+            var selMulti = SkillLibrary.Select("sửa lỗi exception C# WPF refactor test camera vision", "");
+            Check("skill-max-one-specialist", selMulti.Count == 2 && selMulti[0].Id == "core",
+                "count=" + selMulti.Count);
+
+            var selNone = SkillLibrary.SelectWithMetadata("giải thích tổng quan giải pháp này", "");
+            Check("skill-unmatched-core-only", selNone.Core.Count == 1 && selNone.Specialist == null,
+                selNone.Specialist != null ? selNone.Specialist.Id : "none");
+            Check("skill-catalog-metadata", selNone.Catalog.Count == 5 &&
+                PromptBuilder.EstimateTokens(SkillLibrary.FormatCatalog(selNone)) <= 220,
+                "tokens=" + PromptBuilder.EstimateTokens(SkillLibrary.FormatCatalog(selNone)));
+
+            var selCsharp = SkillLibrary.SelectWithMetadata("nâng cấp giao diện WPF XAML trên VS2022 net48", "");
+            Check("skill-match-csharp", selCsharp.Specialist != null && selCsharp.Specialist.Id == "csharp-vs2022");
+            var selVision = SkillLibrary.SelectWithMetadata("tính mm/px camera opencv detection defect", "");
+            Check("skill-match-vision", selVision.Specialist != null && selVision.Specialist.Id == "ai-vision");
+            var selReview = SkillLibrary.SelectWithMetadata("review code và viết unit test", "");
+            Check("skill-match-review", selReview.Specialist != null && selReview.Specialist.Id == "refactor-test-review");
+
+            // System prompt không khớp specialist: có Core + metadata catalog, không nạp full specialist
+            string sysGeneral = PromptBuilder.SystemPrompt(new AiSettings(), host, "giải thích tổng quan giải pháp này");
+            Check("prompt-core-and-catalog-only",
+                sysGeneral.Contains("=== CORE SKILL:") &&
+                sysGeneral.Contains("DANH MỤC SKILL CHUYÊN MÔN") &&
+                !sysGeneral.Contains("=== SPECIALIST SKILL:"));
+            string sysDebug = PromptBuilder.SystemPrompt(new AiSettings(), host, "debug crash NullReferenceException");
+            Check("prompt-loads-one-specialist",
+                sysDebug.Contains("=== CORE SKILL:") &&
+                sysDebug.Contains("=== SPECIALIST SKILL: Debug") &&
+                sysDebug.Contains("-> ĐANG NẠP"));
+
+            // Skill user tự thêm (có frontmatter và .md thường không frontmatter) + SeedBundledSkills
+            string userSkillsDir = Path.Combine(root, "user-skills");
+            Directory.CreateDirectory(userSkillsDir);
+            File.WriteAllText(Path.Combine(userSkillsDir, "01-vibe-coding-a-z.md"), "# 01 — Vibe Coding A-Z cũ\nnội dung cũ");
+            File.WriteAllText(Path.Combine(userSkillsDir, "custom-plc.md"),
+                "---\nid: custom-plc\ntitle: PLC Modbus\ndescription: Giao tiếp PLC Modbus TCP\nkeywords: plc, modbus, siemens\n---\nLuôn kiểm tra timeout Modbus.");
+            File.WriteAllText(Path.Combine(userSkillsDir, "sql-report.md"),
+                "# Báo cáo SQL\nLuôn dùng parameterized query, không nối chuỗi SQL.");
+
+            string repoSkills = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "skills"));
+            if (Directory.Exists(repoSkills))
+            {
+                SkillLibrary.SeedBundledSkills(repoSkills, userSkillsDir);
+                Check("seed-overwrites-and-cleans-legacy",
+                    File.Exists(Path.Combine(userSkillsDir, "00-core.md")) &&
+                    !File.Exists(Path.Combine(userSkillsDir, "01-vibe-coding-a-z.md")) &&
+                    File.Exists(Path.Combine(userSkillsDir, "custom-plc.md")) &&
+                    File.Exists(Path.Combine(userSkillsDir, "sql-report.md")));
+                var bundledAll = SkillLibrary.LoadAll(repoSkills);
+                var bundledCore = bundledAll.Find(x => x.Id == "core");
+                int coreTokens = PromptBuilder.EstimateTokens(bundledCore.Body);
+                bool specialistsWithinBudget = true;
+                foreach (var sp in bundledAll)
+                    if (!sp.AlwaysLoad && (PromptBuilder.EstimateTokens(sp.Body) < 350 || PromptBuilder.EstimateTokens(sp.Body) > 850))
+                        specialistsWithinBudget = false;
+                Check("bundled-skill-token-budget", coreTokens >= 550 && coreTokens <= 950 && specialistsWithinBudget,
+                    "coreTokens=" + coreTokens);
+            }
+
+            var selCustomFm = SkillLibrary.SelectWithMetadata("đọc thanh ghi modbus từ plc", userSkillsDir);
+            Check("skill-user-frontmatter", selCustomFm.Specialist != null && selCustomFm.Specialist.Id == "custom-plc" &&
+                selCustomFm.Specialist.Body.Contains("timeout Modbus"));
+            var selCustomPlain = SkillLibrary.SelectWithMetadata("viết query sql lấy báo cáo tháng", userSkillsDir);
+            Check("skill-user-plain-md", selCustomPlain.Specialist != null && selCustomPlain.Specialist.Id == "sql-report" &&
+                selCustomPlain.Specialist.Body.Contains("parameterized"));
 
             // Storage settings roundtrip with protect
             string appDir = Path.Combine(root, "appdata");
@@ -184,7 +278,8 @@ class Program
                 !scrubError.Contains("header-secret-xyz") && !scrubError.Contains("zzz999"), scrubError);
 
             // ---- Checkpoint: sửa + tạo + xóa rồi khôi phục toàn bộ ----
-            var cpTools = new ToolExecutor(new AiSettings { Approval = ApprovalMode.FullAuto }, host, null);
+            var cpSettings = new AiSettings(); cpSettings.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var cpTools = new ToolExecutor(cpSettings, host, null);
             File.WriteAllText(Path.Combine(root, "keep.txt"), "bản gốc");
             File.WriteAllText(Path.Combine(root, "gone.txt"), "sẽ bị xóa");
             cpTools.Checkpoints.Begin("test lượt sửa");

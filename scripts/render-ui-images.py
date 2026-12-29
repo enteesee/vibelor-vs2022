@@ -16,11 +16,11 @@ MONO = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
 MONOB = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf"
 GLYPH = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
-ACCENT = (47, 124, 246)
-ACCENT_DARK = (31, 95, 196)
-SUCCESS = (46, 160, 67)
-DANGER = (209, 52, 56)
-WARNING = (176, 125, 16)
+ACCENT = (43, 114, 230)       # #2B72E6 (Theme.Accent)
+ACCENT_DARK = (30, 88, 184)   # #1E58B8 (Theme.AccentDark)
+SUCCESS = (46, 160, 67)       # #2EA043 (Theme.Success)
+DANGER = (229, 72, 77)        # #E5484D (Theme.Danger)
+WARNING = (212, 148, 26)      # #D4941A (Theme.Warning)
 WHITE = (255, 255, 255)
 
 DARK = dict(bg=(37, 37, 38), card=(37, 37, 38), border=(63, 63, 70),
@@ -85,38 +85,41 @@ class Canvas:
 
 def logo(c, x, y, size=26):
     c.rr(x, y, size, size, 7, fill=ACCENT)
-    w = c.tw("V", size * 0.58, bold=True)
-    c.text(x + (size - w) / 2, y + size * 0.16, "V", size * 0.58, WHITE, bold=True)
+    w = c.tw("V", size * 0.56, bold=True)
+    c.text(x + (size - w) / 2, y + size * 0.16, "V", size * 0.56, WHITE, bold=True)
 
 
-def button(c, x, y, label, primary=False, danger=False, ghost=False, pad=12):
-    w = c.tw(label, 12.5, semi=primary) + pad * 2
-    h = 28
+def button(c, x, y, label, primary=False, danger=False, ghost=False, pad=12, disabled=False):
+    sz = 12 if ghost else 12.5
+    w = c.tw(label, sz, semi=primary) + (14 if ghost else pad * 2)
+    h = 24 if ghost else 28
+    alpha = 0.42 if disabled else 1.0
     if primary:
-        c.rr(x, y, w, h, 6, fill=DANGER if danger else ACCENT,
-             outline=DANGER if danger else ACCENT_DARK)
-        c.text(x + pad, y + 5, label, 12.5, WHITE, semi=True)
+        fill = blend(DANGER if danger else ACCENT, c.t["bg"], alpha)
+        out = blend(DANGER if danger else ACCENT_DARK, c.t["bg"], alpha)
+        fg = blend(WHITE, fill, alpha if disabled else 1.0)
+        c.rr(x, y, w, h, 6, fill=fill, outline=out)
+        c.text(x + pad, y + 5, label, sz, fg, semi=True)
     elif ghost:
-        c.text(x + 8, y + 5, label, 12.5, blend(c.t["text"], c.t["bg"], 0.9))
-        w = c.tw(label, 12.5) + 16
+        c.text(x + 7, y + 4, label, sz, blend(c.t["text"], c.t["bg"], 0.92 * alpha))
     else:
         c.rr(x, y, w, h, 6, fill=c.t["bg"], outline=DANGER if danger else c.t["border"])
-        c.text(x + pad, y + 5, label, 12.5, DANGER if danger else c.t["text"])
+        c.text(x + pad, y + 5, label, sz, DANGER if danger else c.t["text"])
     return w
 
 
-def combo(c, x, y, label, w=96):
-    c.rr(x, y, w, 26, 3, fill=c.t["bg"], outline=c.t["border"])
+def combo(c, x, y, label, w=84):
+    c.rr(x, y, w, 26, 5, fill=c.t["bg"], outline=c.t["border"])
     c.text(x + 8, y + 5, label, 12)
-    c.text(x + w - 18, y + 6, "▾", 11, c.t["muted"], glyph=True)
+    c.text(x + w - 16, y + 6, "▾", 10.5, c.t["muted"], glyph=True)
     return w
 
 
 def card(c, x, y, w, h, bar=None, fill=None, outline=None, radius=10):
     c.rr(x, y, w, h, radius, fill=fill or c.t["card"], outline=outline or c.t["border"])
     if bar:
-        c.d.rounded_rectangle([x * S, y * S, (x + 3) * S, (y + h) * S], radius=radius * S, fill=bar)
-        c.d.rectangle([(x + 1.5) * S, y * S, (x + 3) * S, (y + h) * S], fill=bar)
+        c.d.rounded_rectangle([(x + 1) * S, (y + 1) * S, (x + 4) * S, (y + h - 1) * S], radius=(radius - 1) * S, fill=bar)
+        c.d.rectangle([(x + 2.5) * S, (y + 1) * S, (x + 4) * S, (y + h - 1) * S], fill=bar)
 
 
 def role(c, x, y, name, dot):
@@ -125,33 +128,38 @@ def role(c, x, y, name, dot):
 
 
 def header(c, w, caption, token=True):
+    # Hàng 1: logo + tên + model/gateway (có ellipsis nếu dài)
     logo(c, 10, 8)
     c.text(44, 6, "VibeLor", 14, semi=True)
     c.text(44, 26, caption, 11, c.t["muted"])
-    labels = ["Lịch sử", "Undo", "Chat mới", "Cài đặt"]
-    total = sum(c.tw(l, 12.5) + 18 for l in labels)
-    x = w - 8 - total
+    # Hàng 2: nút tác vụ WrapPanel nhất quán (GhostButton)
+    labels = ["Lịch sử", "Checkpoint", "Undo", "Chat mới", "Cài đặt"]
+    x, y = 6, 44
     for l in labels:
-        x += button(c, x, 8, l, ghost=True) + 2
-    # toolbar
-    y = 52
+        x += button(c, x, y, l, ghost=True) + 2
+    # Hàng 3: toolbar WrapPanel (Chế độ + Duyệt + Token)
+    y = 74
     c.text(10, y + 5, "Chế độ", 11.5, c.t["muted"])
-    combo(c, 52, y, "Agent")
-    c.text(158, y + 5, "Duyệt", 11.5, c.t["muted"])
-    combo(c, 196, y, "Ask")
+    combo(c, 52, y, "Agent", 78)
+    c.text(140, y + 5, "Duyệt", 11.5, c.t["muted"])
+    combo(c, 178, y, "Ask", 88)
     if token:
-        tok = "Token: 12.480 (vào 11.204 · ra 1.276)"
-        c.text(w - 10 - c.tw(tok, 11.5), y + 5, tok, 11.5, c.t["muted"])
-    c.d.line([10 * S, 90 * S, (w - 10) * S, 90 * S], fill=c.t["border"], width=S)
-    return 98
+        tok = "Token: 8.420 (vào 7.310 · ra 1.110)"
+        c.text(278, y + 5, tok, 11.5, c.t["muted"])
+    c.d.line([10 * S, 108 * S, (w - 10) * S, 108 * S], fill=c.t["border"], width=S)
+    return 116
 
 
 def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed=""):
     card(c, 10, y, w - 20, 86)
     if typed:
-        c.wrap(22, y + 12, typed, w - 150, 12.5)
-    bw = button(c, w - 10 - 12 - c.tw("Gửi", 12.5, semi=True) - 32, y + 34, "Gửi", primary=True, pad=16)
-    c.text(22, y + 62, "Enter gửi · Shift+Enter xuống dòng · @duong/dan/file đính kèm file · Ctrl+Alt+I mở VibeLor",
+        c.wrap(22, y + 12, typed, w - 120, 12.5)
+    else:
+        c.text(22, y + 12, "Nhập yêu cầu… (@file hoặc @thu-muc để đính kèm)",
+               12.5, blend(c.t["text"], c.t["bg"], 0.45))
+    bw = c.tw("Gửi", 12.5, semi=True) + 28
+    button(c, w - 10 - 12 - bw, y + 32, "Gửi", primary=True, pad=14, disabled=(not typed))
+    c.text(22, y + 62, "Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+I mở VibeLor",
            11, c.t["muted"])
     c.d.ellipse([12 * S, (y + 96) * S, 20 * S, (y + 104) * S], fill=dot)
     c.text(26, y + 92, status, 11.5, c.t["muted"])
@@ -159,52 +167,56 @@ def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed=""):
 
 # ---------------- Chat tối: đang làm việc ----------------
 def chat_dark():
-    w, h = 540, 758
+    w, h = 540, 780
     c = Canvas(w, h, DARK)
-    y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 6
+    y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 4
     # thẻ người dùng (phải, accent)
     msg = "Thêm nút xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"
     mw = 330
-    card(c, w - 10 - mw, y, mw, 62, fill=ACCENT, outline=ACCENT_DARK, radius=12)
-    c.text(w - 10 - mw + 12, y + 8, "BẠN", 10.5, blend(WHITE, ACCENT, 0.85), semi=True)
+    card(c, w - 10 - mw, y, mw, 68, fill=ACCENT, outline=ACCENT_DARK, radius=12)
+    c.text(w - 10 - mw + 12, y + 8, "BẠN", 10.5, blend(WHITE, ACCENT, 0.88), semi=True)
     c.wrap(w - 10 - mw + 12, y + 26, msg, mw - 24, 12.5, WHITE)
-    y += 72
+    y += 78
     # thẻ trợ lý
-    card(c, 10, y, w - 20, 90)
+    card(c, 10, y, w - 20, 88)
     role(c, 22, y + 9, "VibeLor", ACCENT)
     c.wrap(22, y + 30, "Tôi đọc form báo cáo trước, thêm nút Xuất Excel dùng lại "
            "ReportExporter sẵn có, rồi build + chạy test để kiểm chứng.",
            w - 44, 12.5)
-    y += 100
-    # tool cards
-    for title, detail in [("Đọc Forms/ReportForm.cs", None),
-                          ("Sửa Forms/ReportForm.cs", "Chi tiết"),
-                          ("Đã sửa Forms/ReportForm.cs", "Chi tiết"),
-                          ("Build solution", None)]:
+    y += 98
+    # tool cards (thẻ diff hiện thống kê +thêm/-bớt + mục Xem diff)
+    for title, detail, stats in [
+        ("Đọc Forms/ReportForm.cs", None, None),
+        ("Đã sửa Forms/ReportForm.cs", "Xem diff", ("+6", "-2")),
+        ("Build solution", "Chi tiết", None),
+    ]:
         hh = 62 if detail else 40
         card(c, 10, y, w - 20, hh, bar=ACCENT)
         c.text(24, y + 10, "⚙", 12.5, c.t["text"], glyph=True)
-        c.text(44, y + 10, title, 12.5, semi=True)
+        tw = c.text(44, y + 10, title, 12.5, semi=True)
+        if stats:
+            sx = 44 + tw + 10
+            sx += c.text(sx, y + 11, stats[0], 11.5, SUCCESS, semi=True) + 8
+            c.text(sx, y + 11, stats[1], 11.5, DANGER, semi=True)
         if detail:
             c.text(24, y + 36, "▸", 11, c.t["muted"], glyph=True)
             c.text(40, y + 35, detail, 11.5, c.t["muted"])
         y += hh + 8
     # thẻ tổng kết
-    card(c, 10, y, w - 20, 90)
+    card(c, 10, y, w - 20, 88)
     role(c, 22, y + 9, "VibeLor", ACCENT)
     c.wrap(22, y + 30, "Xong. Nút Xuất Excel đã thêm vào form báo cáo, build thành công, "
-           "test liên quan đều đạt. Bấm Undo nếu muốn hoàn tác file vừa sửa.",
+           "test liên quan đều đạt. Bấm Undo hoặc Checkpoint nếu muốn hoàn tác.",
            w - 44, 12.5)
-    y += 108
     input_area(c, w, h - 118)
     c.save("chat-dark.png")
 
 
 # ---------------- Chat sáng: thẻ chào + chip gợi ý ----------------
 def chat_light():
-    w, h = 540, 640
+    w, h = 540, 660
     c = Canvas(w, h, LIGHT)
-    y = header(c, w, "Chưa cấu hình API — bấm Cài đặt", token=False) + 6
+    y = header(c, w, "Chưa cấu hình API — bấm Cài đặt", token=False) + 4
     card(c, 10, y, w - 20, 218)
     role(c, 22, y + 10, "VibeLor", ACCENT)
     c.text(22, y + 30, "Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, semi=True)
@@ -243,14 +255,14 @@ def field(c, x, y, w, label, value, hint=None, password=False):
 
 
 def settings_dark():
-    w, h = 660, 740
+    w, h = 660, 920
     c = Canvas(w, h, DARK)
     logo(c, 16, 12)
     c.text(52, 10, "Cài đặt VibeLor", 15, semi=True)
     c.text(52, 32, "API OpenAI-compatible · gateway nội bộ · Qwen 3.8", 11.5, c.t["muted"])
     # thẻ API
-    card(c, 14, 62, w - 28, 478)
-    x, iw = 28, w - 56
+    card(c, 14, 62, w - 34, 478)
+    x, iw = 28, w - 62
     c.text(x, 74, "API", 13.5, semi=True)
     c.text(x, 94, "Chỉ gọi Base URL bạn nhập — gateway nội bộ, DashScope, OpenRouter, OpenAI…",
            11.5, c.t["muted"])
@@ -275,22 +287,35 @@ def settings_dark():
     c.text(x + 20, y2 + 2, "Native tool-calling (tắt nếu gateway/model không hỗ trợ tools — tự dùng JSON fallback)",
            12.5)
     # thẻ Quyền agent (một phần, nội dung cuộn)
-    card(c, 14, 552, w - 28, 130)
-    c.text(x, 564, "Quyền agent", 13.5, semi=True)
-    c.text(x, 584, "Mức tự chủ của agent khi sửa file và chạy lệnh.", 11.5, c.t["muted"])
-    c.text(x, 608, "Chế độ duyệt", 12, semi=True)
-    combo(c, x, 628, "Ask", 160)
-    c.text(x, 660, "Ask = duyệt từng diff/lệnh · AutoEdit = tự sửa file, lệnh vẫn hỏi · FullAuto = tự làm hết (cân nhắc kỹ).",
+    card(c, 14, 550, w - 34, 282)
+    c.text(x, 562, "Quyền agent", 13.5, semi=True)
+    c.text(x, 582, "Mức tự chủ của agent khi sửa file và chạy lệnh.", 11.5, c.t["muted"])
+    c.text(x, 604, "Chế độ duyệt", 12, semi=True)
+    combo(c, x, 624, "Custom", 160)
+    c.text(x, 654, "Custom = tick từng loại bên dưới; không tick thì hỏi confirm trước từng thay đổi.",
            11.5, c.t["muted"])
+    c.text(x, 680, "Tự động duyệt (auto-approve) từng loại thay đổi", 12, semi=True)
+    ticks = [("Sửa file có sẵn (edit/ghi đè)", True), ("Tạo file mới", True),
+             ("Xóa file (cân nhắc kỹ)", False), ("Chạy lệnh terminal (cân nhắc kỹ)", False),
+             ("Build / chạy test", True)]
+    ty = 702
+    for label, on in ticks:
+        c.rr(x, ty + 2, 14, 14, 3, fill=ACCENT if on else c.t["bg"],
+             outline=ACCENT if on else c.t["border"])
+        if on:
+            c.text(x + 3, ty + 1, "✓", 11, WHITE, glyph=True)
+        c.text(x + 20, ty, label, 12.5)
+        ty += 24
     # thanh cuộn
-    c.rr(w - 11, 70, 5, 596, 2, fill=blend(c.t["text"], c.t["bg"], 0.25))
-    # footer
+    c.rr(w - 11, 70, 5, 754, 2, fill=blend(c.t["text"], c.t["bg"], 0.25))
+    # footer 2 tầng: trạng thái toàn chiều rộng ở trên, hàng nút bên dưới
+    c.text(16, h - 70, "Kết nối OK (https://gateway-noi-bo/v1). Gateway trả 3 model: qwen3.8-flash, qwen-plus, qwen-coder.",
+           12, c.t["text"])
     labels = [("Kiểm tra kết nối", False), ("Tải model", False), ("Hủy", False), ("Lưu", True)]
     total = sum(c.tw(l, 12.5, semi=p) + 24 + 6 for l, p in labels) - 6
     bx = w - 14 - total
     for l, p in labels:
-        bx += button(c, bx, h - 44, l, primary=p) + 6
-    c.text(16, h - 38, "Kết nối OK. Gateway trả 3 model.", 12, c.t["muted"])
+        bx += button(c, bx, h - 42, l, primary=p) + 6
     c.save("settings-dark.png")
 
 

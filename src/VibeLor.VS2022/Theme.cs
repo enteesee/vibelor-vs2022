@@ -1,8 +1,11 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using Microsoft.VisualStudio.PlatformUI;
 
@@ -15,15 +18,18 @@ namespace VibeLor.VS2022
     /// chúng đọc được trên cả nền sáng lẫn tối.</summary>
     internal static class Theme
     {
-        public static readonly Brush Accent = Frozen(0x2F, 0x7C, 0xF6);
-        public static readonly Brush AccentDark = Frozen(0x1F, 0x5F, 0xC4);
+        // Màu nhấn/trạng thái đã cân chỉnh độ tương phản cho cả nền tối (#1E/#25) lẫn sáng (#F5/#FF).
+        public static readonly Brush Accent = Frozen(0x2B, 0x72, 0xE6);
+        public static readonly Brush AccentDark = Frozen(0x1E, 0x58, 0xB8);
         public static readonly Brush Success = Frozen(0x2E, 0xA0, 0x43);
-        public static readonly Brush Danger = Frozen(0xD1, 0x34, 0x38);
-        public static readonly Brush Warning = Frozen(0xB0, 0x7D, 0x10);
+        public static readonly Brush Danger = Frozen(0xE5, 0x48, 0x4D);
+        public static readonly Brush Warning = Frozen(0xD4, 0x94, 0x1A);
+        public static readonly Brush GutterFg = FrozenA(0xA6, 0x80, 0x80, 0x80);
         // Nền tint trong suốt cho dòng diff +/- (đọc được trên sáng lẫn tối).
         public static readonly Brush DiffAddBg = FrozenA(0x2E, 0x2E, 0xA0, 0x43);
-        public static readonly Brush DiffDelBg = FrozenA(0x2E, 0xD1, 0x34, 0x38);
-        public static readonly Brush AccentSoftBg = FrozenA(0x26, 0x2F, 0x7C, 0xF6);
+        public static readonly Brush DiffDelBg = FrozenA(0x2E, 0xE5, 0x48, 0x4D);
+        public static readonly Brush AccentSoftBg = FrozenA(0x26, 0x2B, 0x72, 0xE6);
+        public static readonly Brush CodeBlockBg = FrozenA(0x18, 0x80, 0x80, 0x80);
 
         private static Brush Frozen(byte r, byte g, byte b)
         {
@@ -42,9 +48,26 @@ namespace VibeLor.VS2022
         public static readonly FontFamily UiFont = new FontFamily("Segoe UI");
         public static readonly FontFamily CodeFont = new FontFamily("Consolas, Cascadia Mono, Courier New");
 
-        public static void Bg(FrameworkElement el, object key) { el.SetResourceReference(Control.BackgroundProperty, key); }
-        public static void Fg(FrameworkElement el, object key) { el.SetResourceReference(Control.ForegroundProperty, key); }
-        public static void BorderBrush(FrameworkElement el, object key) { el.SetResourceReference(Control.BorderBrushProperty, key); }
+        /// <summary>Gán dynamic background theo đúng kiểu phần tử (Border/Panel không kế thừa Control).</summary>
+        public static void Bg(FrameworkElement el, object key)
+        {
+            if (el is Border) el.SetResourceReference(Border.BackgroundProperty, key);
+            else if (el is Panel) el.SetResourceReference(Panel.BackgroundProperty, key);
+            else el.SetResourceReference(Control.BackgroundProperty, key);
+        }
+
+        public static void Fg(FrameworkElement el, object key)
+        {
+            if (el is TextBlock) el.SetResourceReference(TextBlock.ForegroundProperty, key);
+            else el.SetResourceReference(Control.ForegroundProperty, key);
+        }
+
+        /// <summary>Gán dynamic BorderBrush theo đúng kiểu phần tử (Border khác Control).</summary>
+        public static void BorderBrush(FrameworkElement el, object key)
+        {
+            if (el is Border) el.SetResourceReference(Border.BorderBrushProperty, key);
+            else el.SetResourceReference(Control.BorderBrushProperty, key);
+        }
 
         public static void ToolWindow(FrameworkElement el)
         {
@@ -66,7 +89,7 @@ namespace VibeLor.VS2022
                 LineHeight = size * 1.45
             };
             Fg(tb, EnvironmentColors.ToolWindowTextBrushKey);
-            if (muted) tb.Opacity = 0.72;
+            if (muted) tb.Opacity = 0.74;
             return tb;
         }
 
@@ -92,7 +115,8 @@ namespace VibeLor.VS2022
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
             panel.Children.Add(new Ellipse
             {
-                Width = 8, Height = 8,
+                Width = 8,
+                Height = 8,
                 Fill = dot,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
@@ -112,12 +136,13 @@ namespace VibeLor.VS2022
                 Height = size,
                 CornerRadius = new CornerRadius(7),
                 Background = Accent,
+                VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = "V",
                     Foreground = Brushes.White,
                     FontFamily = UiFont,
-                    FontSize = size * 0.58,
+                    FontSize = size * 0.56,
                     FontWeight = FontWeights.Bold,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -127,22 +152,20 @@ namespace VibeLor.VS2022
 
         public static Border Divider()
         {
-            var d = new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6), Opacity = 0.6 };
+            var d = new Border { Height = 1, Margin = new Thickness(0, 6, 0, 6), Opacity = 0.65 };
             Bg(d, EnvironmentColors.ToolWindowBorderBrushKey);
             return d;
         }
 
         // ---------- Nút ----------
 
-        // Template bo góc + lớp phủ hover/pressed dùng chung cho mọi nút.
-        // Màu lấy qua TemplateBinding nên nút vẫn theo theme VS / accent.
         private static readonly ControlTemplate ButtonTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
             "    <Grid>" +
-            "      <Border x:Name=\"hover\" CornerRadius=\"6\" Background=\"#808080\" Opacity=\"0\"/>" +
-            "      <ContentPresenter Margin=\"{TemplateBinding Padding}\" HorizontalAlignment=\"Center\"" +
+            "      <Border x:Name=\"hover\" CornerRadius=\"5\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "      <ContentPresenter Margin=\"{TemplateBinding Padding}\" HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\"" +
             "                        VerticalAlignment=\"Center\" RecognizesAccessKey=\"True\"/>" +
             "    </Grid>" +
             "  </Border>" +
@@ -151,11 +174,11 @@ namespace VibeLor.VS2022
             "      <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.16\"/></Trigger>" +
             "    <Trigger Property=\"IsPressed\" Value=\"True\">" +
             "      <Setter TargetName=\"hover\" Property=\"Background\" Value=\"#000000\"/>" +
-            "      <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.18\"/></Trigger>" +
+            "      <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.20\"/></Trigger>" +
             "    <Trigger Property=\"IsKeyboardFocused\" Value=\"True\">" +
-            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2F7CF6\"/></Trigger>" +
+            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2B72E6\"/></Trigger>" +
             "    <Trigger Property=\"IsEnabled\" Value=\"False\">" +
-            "      <Setter Property=\"Opacity\" Value=\"0.45\"/></Trigger>" +
+            "      <Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.42\"/></Trigger>" +
             "  </ControlTemplate.Triggers>" +
             "</ControlTemplate>");
 
@@ -169,8 +192,9 @@ namespace VibeLor.VS2022
                 Margin = new Thickness(0, 0, 6, 0),
                 FontSize = 12.5,
                 FontFamily = UiFont,
-                Cursor = System.Windows.Input.Cursors.Hand,
-                BorderThickness = new Thickness(1)
+                Cursor = Cursors.Hand,
+                BorderThickness = new Thickness(1),
+                HorizontalContentAlignment = HorizontalAlignment.Center
             };
             if (primary)
             {
@@ -188,27 +212,30 @@ namespace VibeLor.VS2022
             return b;
         }
 
-        /// <summary>Nút chữ không viền cho header (Lịch sử / Undo / Chat mới / Cài đặt).</summary>
+        /// <summary>Nút chữ không viền cho header (Lịch sử / Checkpoint / Undo / Chat mới / Cài đặt).</summary>
         public static Button GhostButton(string text)
         {
             var b = Button(text);
             b.Background = Brushes.Transparent;
             b.BorderBrush = Brushes.Transparent;
-            b.Padding = new Thickness(8, 4, 8, 5);
-            b.Margin = new Thickness(0, 0, 2, 0);
-            b.Opacity = 0.9;
+            b.Padding = new Thickness(7, 3, 7, 4);
+            b.Margin = new Thickness(0, 0, 2, 2);
+            b.FontSize = 12;
             return b;
         }
 
-        /// <summary>Chip gợi ý prompt ở thẻ chào — bấm là điền vào ô nhập.</summary>
+        /// <summary>Chip gợi ý prompt ở thẻ chào — tự xuống dòng khi cửa sổ hẹp.</summary>
         public static Button Chip(string text)
         {
-            var b = Button(text);
+            var label = Text(text, 12);
+            label.LineHeight = 16;
+            var b = Button("");
+            b.Content = label;
             b.Background = AccentSoftBg;
             b.BorderBrush = Accent;
             b.Padding = new Thickness(10, 4, 10, 5);
             b.Margin = new Thickness(0, 0, 6, 6);
-            b.FontSize = 12;
+            b.HorizontalContentAlignment = HorizontalAlignment.Left;
             return b;
         }
 
@@ -217,15 +244,30 @@ namespace VibeLor.VS2022
         private static readonly ControlTemplate TextBoxTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"TextBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
             "                  VerticalAlignment=\"{TemplateBinding VerticalContentAlignment}\"/>" +
             "  </Border>" +
             "  <ControlTemplate.Triggers>" +
             "    <Trigger Property=\"IsKeyboardFocused\" Value=\"True\">" +
-            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2F7CF6\"/></Trigger>" +
+            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2B72E6\"/></Trigger>" +
             "    <Trigger Property=\"IsEnabled\" Value=\"False\">" +
-            "      <Setter Property=\"Opacity\" Value=\"0.55\"/></Trigger>" +
+            "      <Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.50\"/></Trigger>" +
+            "  </ControlTemplate.Triggers>" +
+            "</ControlTemplate>");
+
+        private static readonly ControlTemplate PasswordBoxTemplate = (ControlTemplate)XamlReader.Parse(
+            "<ControlTemplate TargetType=\"PasswordBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
+            "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
+            "                  VerticalAlignment=\"{TemplateBinding VerticalContentAlignment}\"/>" +
+            "  </Border>" +
+            "  <ControlTemplate.Triggers>" +
+            "    <Trigger Property=\"IsKeyboardFocused\" Value=\"True\">" +
+            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2B72E6\"/></Trigger>" +
+            "    <Trigger Property=\"IsEnabled\" Value=\"False\">" +
+            "      <Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.50\"/></Trigger>" +
             "  </ControlTemplate.Triggers>" +
             "</ControlTemplate>");
 
@@ -240,11 +282,13 @@ namespace VibeLor.VS2022
                 BorderThickness = new Thickness(1),
                 AcceptsReturn = multiline,
                 TextWrapping = multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
+                VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
+                SelectionBrush = Accent
             };
             Bg(tb, EnvironmentColors.ToolWindowBackgroundBrushKey);
             Fg(tb, EnvironmentColors.ToolWindowTextBrushKey);
             BorderBrush(tb, EnvironmentColors.ToolWindowBorderBrushKey);
+            tb.SetResourceReference(TextBoxBase.CaretBrushProperty, EnvironmentColors.ToolWindowTextBrushKey);
             return tb;
         }
 
@@ -252,27 +296,108 @@ namespace VibeLor.VS2022
         {
             var pb = new PasswordBox
             {
+                Template = PasswordBoxTemplate,
                 FontSize = 12.5,
                 FontFamily = UiFont,
                 Padding = new Thickness(8, 6, 8, 6),
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(1),
+                SelectionBrush = Accent
             };
             Bg(pb, EnvironmentColors.ToolWindowBackgroundBrushKey);
             Fg(pb, EnvironmentColors.ToolWindowTextBrushKey);
             BorderBrush(pb, EnvironmentColors.ToolWindowBorderBrushKey);
+            pb.SetResourceReference(PasswordBox.CaretBrushProperty, EnvironmentColors.ToolWindowTextBrushKey);
             return pb;
         }
 
-        public static ComboBox Combo(string[] items, int selected)
+        // ComboBox theo theme VS (tránh lỗi WPF Aero nền xám sáng / chữ trắng tàng hình ở theme tối).
+        private static readonly ControlTemplate ComboBoxTemplate = (ControlTemplate)XamlReader.Parse(
+            "<ControlTemplate TargetType=\"ComboBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "  <Grid SnapsToDevicePixels=\"True\">" +
+            "    <ToggleButton x:Name=\"toggle\" Focusable=\"False\" ClickMode=\"Press\"" +
+            "                  IsChecked=\"{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}\">" +
+            "      <ToggleButton.Template>" +
+            "        <ControlTemplate TargetType=\"ToggleButton\">" +
+            "          <Border x:Name=\"bd\" Background=\"{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}\"" +
+            "                  BorderBrush=\"{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}\"" +
+            "                  BorderThickness=\"1\" CornerRadius=\"5\">" +
+            "            <Grid>" +
+            "              <Grid.ColumnDefinitions>" +
+            "                <ColumnDefinition Width=\"*\"/>" +
+            "                <ColumnDefinition Width=\"22\"/>" +
+            "              </Grid.ColumnDefinitions>" +
+            "              <Border x:Name=\"hover\" Grid.ColumnSpan=\"2\" CornerRadius=\"4\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "              <Path Grid.Column=\"1\" Data=\"M 0 0 L 4 4 L 8 0 Z\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"" +
+            "                    Fill=\"{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}\" Opacity=\"0.75\"/>" +
+            "            </Grid>" +
+            "          </Border>" +
+            "          <ControlTemplate.Triggers>" +
+            "            <Trigger Property=\"IsMouseOver\" Value=\"True\">" +
+            "              <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.14\"/></Trigger>" +
+            "            <Trigger Property=\"IsChecked\" Value=\"True\">" +
+            "              <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2B72E6\"/></Trigger>" +
+            "          </ControlTemplate.Triggers>" +
+            "        </ControlTemplate>" +
+            "      </ToggleButton.Template>" +
+            "    </ToggleButton>" +
+            "    <ContentPresenter IsHitTestVisible=\"False\" Margin=\"8,3,24,4\" VerticalAlignment=\"Center\"" +
+            "                      HorizontalAlignment=\"Left\"" +
+            "                      Content=\"{TemplateBinding SelectionBoxItem}\"" +
+            "                      ContentTemplate=\"{TemplateBinding SelectionBoxItemTemplate}\"/>" +
+            "    <Popup x:Name=\"PART_Popup\" Placement=\"Bottom\" IsOpen=\"{TemplateBinding IsDropDownOpen}\"" +
+            "           AllowsTransparency=\"True\" Focusable=\"False\" PopupAnimation=\"Fade\">" +
+            "      <Border MinWidth=\"{TemplateBinding ActualWidth}\" MaxHeight=\"240\" Margin=\"0,2,0,0\"" +
+            "              Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
+            "              BorderThickness=\"1\" CornerRadius=\"6\">" +
+            "        <ScrollViewer VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">" +
+            "          <ItemsPresenter KeyboardNavigation.DirectionalNavigation=\"Contained\"/>" +
+            "        </ScrollViewer>" +
+            "      </Border>" +
+            "    </Popup>" +
+            "  </Grid>" +
+            "  <ControlTemplate.Triggers>" +
+            "    <Trigger Property=\"IsEnabled\" Value=\"False\">" +
+            "      <Setter Property=\"Opacity\" Value=\"0.45\"/></Trigger>" +
+            "  </ControlTemplate.Triggers>" +
+            "</ControlTemplate>");
+
+        private static readonly ControlTemplate ComboBoxItemTemplate = (ControlTemplate)XamlReader.Parse(
+            "<ControlTemplate TargetType=\"ComboBoxItem\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "  <Border x:Name=\"bd\" Background=\"Transparent\" Padding=\"8,5,8,5\" CornerRadius=\"4\" Margin=\"2,1,2,1\">" +
+            "    <ContentPresenter VerticalAlignment=\"Center\"/>" +
+            "  </Border>" +
+            "  <ControlTemplate.Triggers>" +
+            "    <Trigger Property=\"IsHighlighted\" Value=\"True\">" +
+            "      <Setter TargetName=\"bd\" Property=\"Background\" Value=\"#332B72E6\"/></Trigger>" +
+            "    <Trigger Property=\"IsSelected\" Value=\"True\">" +
+            "      <Setter TargetName=\"bd\" Property=\"Background\" Value=\"#262B72E6\"/></Trigger>" +
+            "  </ControlTemplate.Triggers>" +
+            "</ControlTemplate>");
+
+        private static Style CreateComboItemStyle()
+        {
+            var style = new Style(typeof(ComboBoxItem));
+            style.Setters.Add(new Setter(Control.TemplateProperty, ComboBoxItemTemplate));
+            style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(EnvironmentColors.ToolWindowTextBrushKey)));
+            style.Setters.Add(new Setter(Control.FontFamilyProperty, UiFont));
+            style.Setters.Add(new Setter(Control.FontSizeProperty, 12.0));
+            return style;
+        }
+
+        private static readonly Style ComboItemStyle = CreateComboItemStyle();
+
+        public static ComboBox Combo(string[] items, int selected, double minWidth = 84)
         {
             var cb = new ComboBox
             {
+                Template = ComboBoxTemplate,
+                ItemContainerStyle = ComboItemStyle,
                 FontSize = 12,
                 FontFamily = UiFont,
-                Padding = new Thickness(6, 3, 6, 3),
                 Margin = new Thickness(0, 0, 6, 0),
-                MinWidth = 96,
-                Cursor = System.Windows.Input.Cursors.Hand
+                MinWidth = minWidth,
+                MinHeight = 26,
+                Cursor = Cursors.Hand
             };
             foreach (var i in items) cb.Items.Add(i);
             cb.SelectedIndex = selected;
@@ -284,22 +409,70 @@ namespace VibeLor.VS2022
 
         public static CheckBox Check(string label, bool value)
         {
+            var text = Text(label, 12.5);
+            text.LineHeight = 17;
             var cb = new CheckBox
             {
-                Content = label,
+                Content = text,
                 IsChecked = value,
                 Margin = new Thickness(0, 10, 0, 0),
-                FontSize = 12.5,
-                FontFamily = UiFont,
-                Cursor = System.Windows.Input.Cursors.Hand
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Cursor = Cursors.Hand
             };
             Fg(cb, EnvironmentColors.ToolWindowTextBrushKey);
             return cb;
         }
 
+        // Expander có mũi tên lấy theo Foreground theme VS (tránh mũi tên xám tối tàng hình ở Dark theme).
+        private static readonly ControlTemplate ExpanderTemplate = (ControlTemplate)XamlReader.Parse(
+            "<ControlTemplate TargetType=\"Expander\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "  <StackPanel>" +
+            "    <ToggleButton x:Name=\"hdr\" Cursor=\"Hand\" Focusable=\"True\"" +
+            "                  IsChecked=\"{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}\">" +
+            "      <ToggleButton.Template>" +
+            "        <ControlTemplate TargetType=\"ToggleButton\">" +
+            "          <Border Background=\"Transparent\" Padding=\"0,2,4,2\">" +
+            "            <StackPanel Orientation=\"Horizontal\">" +
+            "              <Path x:Name=\"arrow\" Data=\"M 0 0 L 5 4 L 0 8 Z\" VerticalAlignment=\"Center\" Margin=\"0,0,6,0\"" +
+            "                    Fill=\"{Binding Foreground, RelativeSource={RelativeSource AncestorType=Expander}}\" Opacity=\"0.78\"/>" +
+            "              <ContentPresenter Content=\"{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}\"" +
+            "                                VerticalAlignment=\"Center\"/>" +
+            "            </StackPanel>" +
+            "          </Border>" +
+            "          <ControlTemplate.Triggers>" +
+            "            <Trigger Property=\"IsChecked\" Value=\"True\">" +
+            "              <Setter TargetName=\"arrow\" Property=\"Data\" Value=\"M 0 1 L 8 1 L 4 6 Z\"/></Trigger>" +
+            "          </ControlTemplate.Triggers>" +
+            "        </ControlTemplate>" +
+            "      </ToggleButton.Template>" +
+            "    </ToggleButton>" +
+            "    <ContentPresenter x:Name=\"content\" Visibility=\"Collapsed\"/>" +
+            "  </StackPanel>" +
+            "  <ControlTemplate.Triggers>" +
+            "    <Trigger Property=\"IsExpanded\" Value=\"True\">" +
+            "      <Setter TargetName=\"content\" Property=\"Visibility\" Value=\"Visible\"/></Trigger>" +
+            "  </ControlTemplate.Triggers>" +
+            "</ControlTemplate>");
+
+        public static Expander DetailExpander(string header, UIElement content)
+        {
+            var exp = new Expander
+            {
+                Template = ExpanderTemplate,
+                Header = header,
+                FontSize = 11.5,
+                FontFamily = UiFont,
+                Margin = new Thickness(0, 5, 0, 0),
+                Content = content
+            };
+            Fg(exp, EnvironmentColors.ToolWindowTextBrushKey);
+            return exp;
+        }
+
         // ---------- Thẻ ----------
 
-        /// <summary>Thẻ tin nhắn/section: bo góc 10, viền theme, bóng rất nhẹ.</summary>
+        /// <summary>Thẻ tin nhắn/section: bo góc 10, nền + viền đúng theo theme VS.
+        /// Không dùng DropShadowEffect để giữ chữ ClearType sắc nét và cuộn mượt ở chat dài.</summary>
         public static Border Card()
         {
             var border = new Border
@@ -308,13 +481,7 @@ namespace VibeLor.VS2022
                 BorderThickness = new Thickness(1),
                 Padding = new Thickness(12, 9, 12, 10),
                 Margin = new Thickness(10, 4, 10, 4),
-                Effect = new DropShadowEffect
-                {
-                    BlurRadius = 8,
-                    ShadowDepth = 1,
-                    Opacity = 0.12,
-                    Color = Colors.Black
-                }
+                SnapsToDevicePixels = true
             };
             Bg(border, EnvironmentColors.ToolWindowBackgroundBrushKey);
             BorderBrush(border, EnvironmentColors.ToolWindowBorderBrushKey);
@@ -332,7 +499,7 @@ namespace VibeLor.VS2022
             var strip = new Border
             {
                 Background = bar,
-                CornerRadius = new CornerRadius(10, 0, 0, 10)
+                CornerRadius = new CornerRadius(9, 0, 0, 9)
             };
             Grid.SetColumn(strip, 0);
             grid.Children.Add(strip);
@@ -347,6 +514,97 @@ namespace VibeLor.VS2022
             var host = new Border { Padding = new Thickness(11, 8, 12, 9), Child = content };
             Grid.SetColumn(host, 1);
             grid.Children.Add(host);
+        }
+
+        // ---------- Tiện ích chung ----------
+
+        /// <summary>Đếm số dòng +thêm / -bớt trong unified diff.</summary>
+        public static void CountDiffStats(string diff, out int added, out int removed)
+        {
+            added = 0;
+            removed = 0;
+            if (string.IsNullOrEmpty(diff)) return;
+            foreach (var line in diff.Replace("\r\n", "\n").Split('\n'))
+            {
+                if (line.StartsWith("+") && !line.StartsWith("+++")) added++;
+                else if (line.StartsWith("-") && !line.StartsWith("---")) removed++;
+            }
+        }
+
+        /// <summary>Dựng inline diff màu (+ xanh, - đỏ, @@ accent) dùng chung cho hộp duyệt và thẻ tool.</summary>
+        public static void RenderDiffLines(TextBlock target, string diff, bool showLineNumbers)
+        {
+            target.Inlines.Clear();
+            string[] lines = (diff ?? "").Replace("\r\n", "\n").Split('\n');
+            int pad = Math.Max(4, lines.Length.ToString().Length);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                if (showLineNumbers)
+                {
+                    target.Inlines.Add(new Run((i + 1).ToString().PadLeft(pad) + "  ")
+                    {
+                        Foreground = GutterFg
+                    });
+                }
+                var run = new Run(line.Length == 0 ? " " : line);
+                if (line.StartsWith("+") && !line.StartsWith("+++"))
+                {
+                    run.Foreground = Success;
+                    run.Background = DiffAddBg;
+                }
+                else if (line.StartsWith("-") && !line.StartsWith("---"))
+                {
+                    run.Foreground = Danger;
+                    run.Background = DiffDelBg;
+                }
+                else if (line.StartsWith("@@"))
+                {
+                    run.Foreground = Accent;
+                    run.FontWeight = FontWeights.SemiBold;
+                }
+                target.Inlines.Add(run);
+                if (i < lines.Length - 1) target.Inlines.Add(new LineBreak());
+            }
+        }
+
+        /// <summary>Menu chuột phải Sao chép cho thẻ tin nhắn/lỗi/diff.</summary>
+        public static ContextMenu CopyMenu(Func<string> getText)
+        {
+            var menu = new ContextMenu();
+            var item = new MenuItem { Header = "Sao chép" };
+            item.Click += (s, e) =>
+            {
+                try
+                {
+                    string text = getText != null ? getText() : null;
+                    if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
+                }
+                catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
+            };
+            menu.Items.Add(item);
+            return menu;
+        }
+
+        /// <summary>Chuyển cuộn chuột từ ScrollViewer con ra ScrollViewer cha khi chạm biên (tránh khóa cuộn).</summary>
+        public static void ForwardMouseWheelToParent(ScrollViewer inner, UIElement parent)
+        {
+            if (inner == null || parent == null) return;
+            inner.PreviewMouseWheel += (s, e) =>
+            {
+                bool atTop = inner.VerticalOffset <= 0;
+                bool atBottom = inner.VerticalOffset >= inner.ScrollableHeight;
+                if (inner.ScrollableHeight <= 0 || (e.Delta > 0 && atTop) || (e.Delta < 0 && atBottom))
+                {
+                    e.Handled = true;
+                    var forwarded = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+                    {
+                        RoutedEvent = UIElement.MouseWheelEvent,
+                        Source = inner
+                    };
+                    parent.RaiseEvent(forwarded);
+                }
+            };
         }
     }
 }

@@ -35,8 +35,8 @@ namespace VibeLor.VS2022
                 "VibeLor", "VS2022");
             Storage = new Storage(appDir, Dpapi.Protect, Dpapi.Unprotect);
             Settings = Storage.LoadSettings();
-            // Skill đóng kèm extension: copy lần đầu vào thư mục người dùng để sửa/thêm được
-            SeedSkills(appDir);
+            // Đồng bộ skill đóng kèm (ghi đè bản mới cho user cũ, dọn file cũ đổi tên, giữ nguyên skill user tự thêm)
+            SeedSkills();
 
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
             var dte = await GetServiceAsync(typeof(EnvDTE.DTE)) as DTE2;
@@ -56,18 +56,13 @@ namespace VibeLor.VS2022
             }
         }
 
-        private void SeedSkills(string appDir)
+        private void SeedSkills()
         {
             try
             {
                 string assemblyDir = Path.GetDirectoryName(typeof(VibeLorPackage).Assembly.Location);
                 string bundled = Path.Combine(assemblyDir, "skills");
-                if (!Directory.Exists(bundled)) return;
-                foreach (var f in Directory.GetFiles(bundled, "*.md"))
-                {
-                    string dest = Path.Combine(Storage.DefaultSkillsFolder, Path.GetFileName(f));
-                    if (!File.Exists(dest) || new FileInfo(f).Length != new FileInfo(dest).Length) File.Copy(f, dest, true);
-                }
+                SkillLibrary.SeedBundledSkills(bundled, Storage.DefaultSkillsFolder);
             }
             catch { }
         }
@@ -98,7 +93,9 @@ namespace VibeLor.VS2022
             if (Chat != null)
             {
                 var task = Chat.SendPromptAsync(prompt);
-                task.ContinueWith(t => { /* lỗi đã hiện trong chat */ });
+                var ignored = task.ContinueWith(t => { var ex = t.Exception; }, CancellationToken.None,
+                    System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted,
+                    System.Threading.Tasks.TaskScheduler.Default);
             }
         }
     }
@@ -110,8 +107,26 @@ namespace VibeLor.VS2022
         {
             Caption = "VibeLor";
             var package = VibeLorPackage.Instance;
-            var chat = new ChatControl(package.Storage, package.Settings, package.Host);
-            package.Chat = chat;
+            Storage storage;
+            AiSettings settings;
+            VsHost host;
+            if (package != null && package.Storage != null && package.Settings != null)
+            {
+                storage = package.Storage;
+                settings = package.Settings;
+                host = package.Host;
+            }
+            else
+            {
+                string appDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "VibeLor", "VS2022");
+                storage = new Storage(appDir, Dpapi.Protect, Dpapi.Unprotect);
+                settings = storage.LoadSettings();
+                host = null;
+            }
+            var chat = new ChatControl(storage, settings, host);
+            if (package != null) package.Chat = chat;
             Content = chat;
         }
     }

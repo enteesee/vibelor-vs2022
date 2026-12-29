@@ -44,7 +44,10 @@ namespace VibeLor.Core
                 var o = JObject.Parse(File.ReadAllText(path));
                 string protectedKey = (string)o["ApiKeyProtected"];
                 o.Remove("ApiKeyProtected");
+                bool hasGranular = o["AutoApproveEditFile"] != null;
                 var s = o.ToObject<AiSettings>() ?? new AiSettings();
+                // Settings cũ (chưa có tick từng loại): suy tick từ preset Ask/AutoEdit/FullAuto đã lưu.
+                if (!hasGranular) s.ApplyApprovalPreset(s.Approval);
                 if (!string.IsNullOrEmpty(protectedKey))
                     s.ApiKey = _unprotect != null ? _unprotect(protectedKey) : protectedKey;
                 if (string.IsNullOrWhiteSpace(s.SkillsFolder)) s.SkillsFolder = DefaultSkillsFolder;
