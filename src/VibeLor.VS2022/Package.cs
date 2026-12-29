@@ -4,24 +4,24 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using EnvDTE80;
-using IndustrialAI.Core;
+using VibeLor.Core;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Task = System.Threading.Tasks.Task;
 
-namespace IndustrialAI.VS2022
+namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("Industrial AI Assistant", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.0.0")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.0.0")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
     [ProvideAutoLoad(UIContextGuids80.SolutionExists, PackageAutoLoadFlags.BackgroundLoad)]
     [Guid(Guids.PackageGuidString)]
-    public sealed class IndustrialAIPackage : AsyncPackage
+    public sealed class VibeLorPackage : AsyncPackage
     {
-        internal static IndustrialAIPackage Instance { get; private set; }
+        internal static VibeLorPackage Instance { get; private set; }
         internal Storage Storage { get; private set; }
         internal AiSettings Settings { get; private set; }
         internal VsHost Host { get; private set; }
@@ -32,7 +32,7 @@ namespace IndustrialAI.VS2022
             Instance = this;
             string appDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "IndustrialAI", "VS2022");
+                "VibeLor", "VS2022");
             Storage = new Storage(appDir, Dpapi.Protect, Dpapi.Unprotect);
             Settings = Storage.LoadSettings();
             // Skill đóng kèm extension: copy lần đầu vào thư mục người dùng để sửa/thêm được
@@ -60,13 +60,13 @@ namespace IndustrialAI.VS2022
         {
             try
             {
-                string assemblyDir = Path.GetDirectoryName(typeof(IndustrialAIPackage).Assembly.Location);
+                string assemblyDir = Path.GetDirectoryName(typeof(VibeLorPackage).Assembly.Location);
                 string bundled = Path.Combine(assemblyDir, "skills");
                 if (!Directory.Exists(bundled)) return;
                 foreach (var f in Directory.GetFiles(bundled, "*.md"))
                 {
                     string dest = Path.Combine(Storage.DefaultSkillsFolder, Path.GetFileName(f));
-                    if (!File.Exists(dest)) File.Copy(f, dest);
+                    if (!File.Exists(dest) || new FileInfo(f).Length != new FileInfo(dest).Length) File.Copy(f, dest, true);
                 }
             }
             catch { }
@@ -82,7 +82,7 @@ namespace IndustrialAI.VS2022
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             var window = FindToolWindow(typeof(ChatToolWindow), 0, true);
-            if (window == null || window.Frame == null) throw new NotSupportedException("Không mở được cửa sổ Industrial AI.");
+            if (window == null || window.Frame == null) throw new NotSupportedException("Không mở được cửa sổ VibeLor.");
             ErrorHandler.ThrowOnFailure(((IVsWindowFrame)window.Frame).Show());
         }
 
@@ -108,8 +108,8 @@ namespace IndustrialAI.VS2022
     {
         public ChatToolWindow() : base(null)
         {
-            Caption = "Industrial AI";
-            var package = IndustrialAIPackage.Instance;
+            Caption = "VibeLor";
+            var package = VibeLorPackage.Instance;
             var chat = new ChatControl(package.Storage, package.Settings, package.Host);
             package.Chat = chat;
             Content = chat;

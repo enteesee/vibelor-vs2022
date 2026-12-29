@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     public static class UnifiedDiff
     {

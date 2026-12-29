@@ -1,12 +1,12 @@
 [$RootKey$\Packages\{99ca73e9-0cc6-41ff-8c96-0c55042b7289}]
-@="IndustrialAI.VS2022.IndustrialAIPackage, IndustrialAI.VS2022, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+@="VibeLor.VS2022.VibeLorPackage, VibeLor.VS2022, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
 "InprocServer32"="$WinDir$\SYSTEM32\MSCOREE.DLL"
-"Class"="IndustrialAI.VS2022.IndustrialAIPackage"
-"CodeBase"="$PackageFolder$\IndustrialAI.VS2022.dll"
+"Class"="VibeLor.VS2022.VibeLorPackage"
+"CodeBase"="$PackageFolder$\VibeLor.VS2022.dll"
 "ID"=dword:00000001
 "MinEdition"="Community"
 "ProductVersion"="1.0.0"
-"ProductName"="Industrial AI Assistant"
+"ProductName"="VibeLor"
 "CompanyName"="Enteesee"
 "AllowsBackgroundLoad"=dword:00000001
 
@@ -15,7 +15,7 @@
 
 [$RootKey$\ToolWindows\{281d1437-c879-4721-bcab-3312a60d58d0}]
 @="{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"
-"Name"="IndustrialAI.VS2022.ChatToolWindow"
+"Name"="VibeLor.VS2022.ChatToolWindow"
 "Style"="Tabbed"
 "Window"="{3ae79031-e1bc-11d0-8f78-00a0c9110057}"
 "Orientation"="Right"

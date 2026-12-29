@@ -6,6 +6,6 @@
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\IndustrialAI.Core\IndustrialAI.Core.csproj" />
+    <ProjectReference Include="..\..\src\VibeLor.Core\VibeLor.Core.csproj" />
   </ItemGroup>
 </Project>

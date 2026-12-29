@@ -1,6 +1,6 @@
 using System;
 
-namespace IndustrialAI.VS2022
+namespace VibeLor.VS2022
 {
     internal static class Guids
     {

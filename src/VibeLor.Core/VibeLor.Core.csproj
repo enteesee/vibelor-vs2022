@@ -2,8 +2,8 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
     <LangVersion>7.3</LangVersion>
-    <AssemblyName>IndustrialAI.Core</AssemblyName>
-    <RootNamespace>IndustrialAI.Core</RootNamespace>
+    <AssemblyName>VibeLor.Core</AssemblyName>
+    <RootNamespace>VibeLor.Core</RootNamespace>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
   </PropertyGroup>
   <ItemGroup>

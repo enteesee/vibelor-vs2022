@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     public enum ApprovalMode { Ask, AutoEdit, FullAuto }
     public enum AgentMode { Chat, Agent, Plan }
@@ -9,6 +9,9 @@ namespace IndustrialAI.Core
     public class AiSettings
     {
         public string BaseUrl = "";
+        // Endpoint thật đã gọi thành công (vd BaseUrl thiếu /v1 -> .../v1). ApiClient tự ghi,
+        // lần sau thử đầu tiên; đổi BaseUrl sang origin khác thì tự bỏ qua. Không chứa key.
+        public string ResolvedBaseUrl = "";
         public string ApiKey = "";
         public string Model = "qwen3.8-flash";
         public string ReasoningEffort = "medium"; // low|medium|high|"" (không gửi)

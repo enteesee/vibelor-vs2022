@@ -7,12 +7,12 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using IndustrialAI.Core;
+using VibeLor.Core;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.VisualStudio.Utilities;
 
-namespace IndustrialAI.VS2022
+namespace VibeLor.VS2022
 {
     /// <summary>Gợi ý code inline kiểu Copilot: ghost text xám, Tab nhận, Esc bỏ.
     /// Mặc định tắt trong Cài đặt vì tốn token; bật khi cần.</summary>
@@ -56,7 +56,7 @@ namespace IndustrialAI.VS2022
     [TextViewRole(PredefinedTextViewRoles.Editable)]
     internal class InlineViewListener : IWpfTextViewCreationListener
     {
-        internal const string LayerName = "IndustrialAIInline";
+        internal const string LayerName = "VibeLorInline";
         private DispatcherTimer _timer;
         private CancellationTokenSource _cts;
 
@@ -72,7 +72,7 @@ namespace IndustrialAI.VS2022
             textView.TextBuffer.Changed += (s, e) =>
             {
                 InlineCompletion.Clear();
-                var package = IndustrialAIPackage.Instance;
+                var package = VibeLorPackage.Instance;
                 if (package == null || !package.Settings.InlineCompletion) return;
                 if (_timer != null) _timer.Stop();
                 _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(package.Settings.InlineDebounceMs) };
@@ -92,7 +92,7 @@ namespace IndustrialAI.VS2022
 
         internal static void RequestCompletion(IWpfTextView view, bool manual)
         {
-            var package = IndustrialAIPackage.Instance;
+            var package = VibeLorPackage.Instance;
             if (package == null) return;
             if (string.IsNullOrWhiteSpace(package.Settings.BaseUrl)) return;
             var caret = view.Caret.Position.BufferPosition;
@@ -111,7 +111,7 @@ namespace IndustrialAI.VS2022
             {
                 if (_cts != null) _cts.Cancel();
                 _cts = new CancellationTokenSource();
-                var package = IndustrialAIPackage.Instance;
+                var package = VibeLorPackage.Instance;
                 var agent = new Agent(package.Settings, package.Host, new UiApprovalHandler());
                 string completion = await Task.Run(async () =>
                     await agent.CompleteInlineAsync(prefix, suffix, language, _cts.Token));
@@ -153,7 +153,7 @@ namespace IndustrialAI.VS2022
     [Export(typeof(IKeyProcessorProvider))]
     [ContentType("code")]
     [TextViewRole(PredefinedTextViewRoles.Editable)]
-    [Name("IndustrialAIInlineKeys")]
+    [Name("VibeLorInlineKeys")]
     internal class InlineKeyProcessorProvider : IKeyProcessorProvider
     {
         public KeyProcessor GetAssociatedProcessor(IWpfTextView wpfTextView)

@@ -6,7 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     /// <summary>Vòng lặp agent kiểu Cline/Continue: model gọi tool, hệ thống thực thi
     /// (qua duyệt), trả kết quả, lặp tới khi xong. Hỗ trợ native tool-calling và
@@ -31,7 +31,9 @@ namespace IndustrialAI.Core
 
         public async Task RunAsync(string userTask, Action<AgentEvent> onEvent, CancellationToken ct)
         {
-            // @file mentions: nạp nội dung file được nhắc để model khỏi tốn lượt đọc
+            // Checkpoint trước lượt sửa: khôi phục được toàn bộ file lượt này đụng vào
+            if (_s.Mode == AgentMode.Agent) Tools.Checkpoints.Begin(userTask);
+            // @file/@folder mentions: nạp nội dung được nhắc để model khỏi tốn lượt đọc
             string enriched = ExpandMentions(userTask);
             if (History.Count == 0)
                 History.Add(new ChatMessage("system", PromptBuilder.SystemPrompt(_s, _host, userTask)));
@@ -122,29 +124,83 @@ namespace IndustrialAI.Core
             onEvent(new AgentEvent { Kind = "done" });
         }
 
-        private string ExpandMentions(string task)
+        /// <summary>@file nạp nội dung file; @folder nạp cây thư mục + nội dung file text
+        /// (trần ký tự/file, bỏ bin/obj/.git và file nhị phân) làm ngữ cảnh.</summary>
+        public string ExpandMentions(string task)
         {
             var matches = Regex.Matches(task, @"@([\w\.\-/\\]+)");
             if (matches.Count == 0) return task;
             var sb = new StringBuilder(task);
             int added = 0;
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (Match m in matches)
             {
                 if (added >= 5) break;
+                string mention = m.Groups[1].Value.TrimEnd('.', '/', '\\');
+                if (mention.Length == 0 || !seen.Add(mention)) continue;
                 try
                 {
-                    string full = Tools.ResolvePath(m.Groups[1].Value);
+                    string full = Tools.ResolvePath(mention);
                     if (System.IO.File.Exists(full))
                     {
                         string content = System.IO.File.ReadAllText(full);
-                        sb.AppendLine().AppendLine("--- Nội dung @" + m.Groups[1].Value + " ---");
+                        sb.AppendLine().AppendLine("--- Nội dung @" + mention + " ---");
                         sb.AppendLine(ToolExecutor.Truncate(content, 20000));
                         added++;
                     }
+                    else if (System.IO.Directory.Exists(full))
+                    {
+                        sb.AppendLine().AppendLine("--- Thư mục @" + mention + " ---");
+                        sb.Append(ExpandFolder(full, mention));
+                        added++;
+                    }
                 }
-                catch { /* mention không phải file thì bỏ qua */ }
+                catch { /* mention không phải file/thư mục trong workspace thì bỏ qua */ }
             }
             return sb.ToString();
+        }
+
+        private static readonly string[] FolderSkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".vibelor" };
+        private static readonly string[] BinaryExts = { ".dll", ".exe", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".zip", ".pdf", ".bin", ".pdb", ".cache" };
+
+        private string ExpandFolder(string dir, string mention)
+        {
+            var sb = new StringBuilder();
+            int budget = 30000, files = 0;
+            ExpandFolderWalk(dir, mention, sb, ref budget, ref files, 0);
+            if (files == 0) sb.AppendLine("(thư mục trống hoặc toàn file nhị phân/thư mục build)");
+            return sb.ToString();
+        }
+
+        private void ExpandFolderWalk(string dir, string rel, StringBuilder sb, ref int budget, ref int files, int depth)
+        {
+            if (depth > 6 || budget <= 0 || files >= 20) return;
+            string[] subDirs, fileList;
+            try { subDirs = System.IO.Directory.GetDirectories(dir); fileList = System.IO.Directory.GetFiles(dir); }
+            catch { return; }
+            Array.Sort(fileList, StringComparer.OrdinalIgnoreCase);
+            foreach (var f in fileList)
+            {
+                if (budget <= 0 || files >= 20) return;
+                string ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
+                if (Array.IndexOf(BinaryExts, ext) >= 0) continue;
+                var info = new System.IO.FileInfo(f);
+                if (info.Length > 200 * 1024) { sb.AppendLine(rel + "/" + info.Name + " (bỏ qua: file lớn)"); continue; }
+                string content;
+                try { content = System.IO.File.ReadAllText(f); } catch { continue; }
+                if (content.IndexOf('\0') >= 0) continue; // nhị phân đội lốt text
+                string take = ToolExecutor.Truncate(content, Math.Min(6000, budget));
+                budget -= take.Length;
+                files++;
+                sb.AppendLine("--- " + rel + "/" + info.Name + " ---");
+                sb.AppendLine(take);
+            }
+            Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+            foreach (var d in subDirs)
+            {
+                if (Array.IndexOf(FolderSkipDirs, System.IO.Path.GetFileName(d)) >= 0) continue;
+                ExpandFolderWalk(d, rel + "/" + System.IO.Path.GetFileName(d), sb, ref budget, ref files, depth + 1);
+            }
         }
 
         private void TrimHistory()

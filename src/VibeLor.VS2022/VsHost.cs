@@ -3,10 +3,10 @@ using System.IO;
 using System.Text;
 using EnvDTE;
 using EnvDTE80;
-using IndustrialAI.Core;
+using VibeLor.Core;
 using Microsoft.VisualStudio.Shell;
 
-namespace IndustrialAI.VS2022
+namespace VibeLor.VS2022
 {
     /// <summary>Cầu nối Visual Studio: solution, file đang mở, vùng chọn, Error List.</summary>
     internal class VsHost : IHostServices

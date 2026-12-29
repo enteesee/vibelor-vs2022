@@ -2,7 +2,7 @@ using System;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace IndustrialAI.VS2022
+namespace VibeLor.VS2022
 {
     /// <summary>Mã hóa API key bằng DPAPI theo tài khoản Windows hiện tại.</summary>
     internal static class Dpapi

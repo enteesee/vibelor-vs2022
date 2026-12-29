@@ -4,7 +4,7 @@ using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     /// <summary>Lưu cài đặt + phiên chat local. API key do host mã hóa (DPAPI trên Windows)
     /// qua delegate protect/unprotect; core không bao giờ ghi key dạng rõ nếu host cấp hàm mã hóa.</summary>

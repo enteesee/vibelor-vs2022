@@ -9,17 +9,17 @@ import pathlib
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = ROOT / "src/IndustrialAI.VS2022/bin/Release/net48"
+BIN = ROOT / "src/VibeLor.VS2022/bin/Release/net48"
 OUT = ROOT / "release"
 OUT.mkdir(exist_ok=True)
 
 MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Id="IndustrialAI.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="1.0.0" Language="vi-VN" Publisher="Enteesee" />
-    <DisplayName>Industrial AI Assistant for Visual Studio 2022</DisplayName>
+    <Identity Id="VibeLor.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="1.0.0" Language="vi-VN" Publisher="Enteesee" />
+    <DisplayName>VibeLor for Visual Studio 2022</DisplayName>
     <Description>Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ): chat, agent sửa/tạo file có duyệt diff, build/test, terminal, gợi ý code inline, skill định hướng model yếu, ít token. Riêng tư: chỉ gọi Base URL bạn nhập, key mã hóa DPAPI, không telemetry.</Description>
-    <MoreInfo>https://github.com/enteesee/industrial-ai-vs2022</MoreInfo>
+    <MoreInfo>https://github.com/enteesee/vibelor-vs2022</MoreInfo>
     <Tags>AI, Qwen, agent, vibe coding, chat, copilot, cline, continue, code assistant</Tags>
   </Metadata>
   <Installation>
@@ -34,8 +34,8 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[17.0,18.0)" DisplayName="Visual Studio core editor" />
   </Prerequisites>
   <Assets>
-    <Asset Type="Microsoft.VisualStudio.VsPackage" Path="IndustrialAI.VS2022.pkgdef" />
-    <Asset Type="Microsoft.VisualStudio.MefComponent" Path="IndustrialAI.VS2022.dll" />
+    <Asset Type="Microsoft.VisualStudio.VsPackage" Path="VibeLor.VS2022.pkgdef" />
+    <Asset Type="Microsoft.VisualStudio.MefComponent" Path="VibeLor.VS2022.dll" />
   </Assets>
 </PackageManifest>
 """
@@ -50,9 +50,9 @@ CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 def main():
-    vsix_path = OUT / "IndustrialAI.VS2022.vsix"
-    files = ["IndustrialAI.VS2022.dll", "IndustrialAI.Core.dll", "Newtonsoft.Json.dll",
-             "IndustrialAI.VS2022.pkgdef"]
+    vsix_path = OUT / "VibeLor.VS2022.vsix"
+    files = ["VibeLor.VS2022.dll", "VibeLor.Core.dll", "Newtonsoft.Json.dll",
+             "VibeLor.VS2022.pkgdef"]
     with zipfile.ZipFile(vsix_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("extension.vsixmanifest", MANIFEST)
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
@@ -62,9 +62,9 @@ def main():
             z.write(skill, "skills/" + skill.name)
     print("VSIX:", vsix_path, vsix_path.stat().st_size, "bytes")
 
-    zip_path = OUT / "IndustrialAI.VS2022-x64.zip"
+    zip_path = OUT / "VibeLor.VS2022-x64.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(vsix_path, "IndustrialAI.VS2022.vsix")
+        z.write(vsix_path, "VibeLor.VS2022.vsix")
         z.write(ROOT / "README.md", "README.md")
         for skill in sorted((ROOT / "skills").glob("*.md")):
             z.write(skill, "skills/" + skill.name)

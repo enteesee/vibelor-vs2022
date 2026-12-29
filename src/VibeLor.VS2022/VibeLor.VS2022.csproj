@@ -2,8 +2,8 @@
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>7.3</LangVersion>
-    <AssemblyName>IndustrialAI.VS2022</AssemblyName>
-    <RootNamespace>IndustrialAI.VS2022</RootNamespace>
+    <AssemblyName>VibeLor.VS2022</AssemblyName>
+    <RootNamespace>VibeLor.VS2022</RootNamespace>
     <!-- Không dùng XAML/UseWPF: UI dựng bằng code, tham chiếu WPF trực tiếp để build được cả trên Linux lẫn VS2022 -->
     <PlatformTarget>AnyCPU</PlatformTarget>
     <!-- VSIX packaging (chỉ chạy trên Windows / Visual Studio 2022) -->
@@ -28,18 +28,18 @@
     <Reference Include="System.Design" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\IndustrialAI.Core\IndustrialAI.Core.csproj" />
+    <ProjectReference Include="..\VibeLor.Core\VibeLor.Core.csproj" />
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" Condition="'$(OS)' == 'Windows_NT'" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <None Include="source.extension.vsixmanifest" />
-    <Content Include="IndustrialAI.VS2022.pkgdef" Condition="'$(OS)' != 'Windows_NT'">
+    <Content Include="VibeLor.VS2022.pkgdef" Condition="'$(OS)' != 'Windows_NT'">
       <IncludeInVSIX>true</IncludeInVSIX>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <VSCTCompile Include="IndustrialAI.vsct" Condition="'$(OS)' == 'Windows_NT'">
+    <VSCTCompile Include="VibeLor.vsct" Condition="'$(OS)' == 'Windows_NT'">
       <ResourceName>Menus.ctmenu</ResourceName>
     </VSCTCompile>
     <Content Include="..\..\skills\*.md" Link="skills\%(Filename)%(Extension)">

@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using VibeLor.Core;
+
+class FakeHost : IHostServices
+{
+    public string WorkspaceRoot { get; set; }
+    public string ActiveFilePath { get { return ""; } }
+    public string SelectedText { get { return ""; } }
+    public string SolutionName { get { return "Test.sln"; } }
+    public void OpenFile(string path, int line) { }
+    public string GetDiagnostics() { return "ok"; }
+}
+
+class Program
+{
+    static int _passed, _failed;
+    static void Check(string name, bool condition, string detail = "")
+    {
+        if (condition) { _passed++; Console.WriteLine("PASS " + name); }
+        else { _failed++; Console.WriteLine("FAIL " + name + " " + detail); }
+    }
+
+    static int Main()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "vibepilot-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            // NormalizeBaseUrl
+            Check("normalize-url", ApiClient.NormalizeBaseUrl("https://gw/v1/chat/completions") == "https://gw/v1");
+            Check("normalize-models", ApiClient.NormalizeBaseUrl("https://gw/v1/models/") == "https://gw/v1");
+
+            // Diff
+            string diff = UnifiedDiff.Create("a.cs", "one\ntwo\nthree", "one\nTWO\nthree");
+            Check("diff", diff.Contains("-two") && diff.Contains("+TWO"), diff);
+
+            // Tools: create/edit/read/search/undo, path escape blocked
+            var settings = new AiSettings { Approval = ApprovalMode.FullAuto };
+            var host = new FakeHost { WorkspaceRoot = root };
+            var tools = new ToolExecutor(settings, host, null);
+            var create = tools.Execute(new ToolCall { Id = "1", Name = "create_file", ArgumentsJson = "{\"path\":\"src/Hello.cs\",\"content\":\"class Hello { string Name = \\\"old\\\"; }\"}" });
+            Check("create-file", !create.IsError && File.Exists(Path.Combine(root, "src", "Hello.cs")), create.Output);
+            var edit = tools.Execute(new ToolCall { Id = "2", Name = "edit_file", ArgumentsJson = "{\"path\":\"src/Hello.cs\",\"old_text\":\"\\\"old\\\"\",\"new_text\":\"\\\"new\\\"\"}" });
+            Check("edit-file", !edit.IsError && File.ReadAllText(Path.Combine(root, "src", "Hello.cs")).Contains("new"), edit.Output);
+            var read = tools.Execute(new ToolCall { Id = "3", Name = "read_file", ArgumentsJson = "{\"path\":\"src/Hello.cs\"}" });
+            Check("read-file", read.Output.Contains("Hello"), read.Output);
+            var search = tools.Execute(new ToolCall { Id = "4", Name = "search_text", ArgumentsJson = "{\"query\":\"Hello\",\"file_pattern\":\"*.cs\"}" });
+            Check("search", search.Output.Contains("Hello.cs:1"), search.Output);
+            var escape = tools.Execute(new ToolCall { Id = "5", Name = "read_file", ArgumentsJson = "{\"path\":\"../outside.txt\"}" });
+            Check("path-escape-blocked", escape.IsError, escape.Output);
+            var terminal = tools.Execute(new ToolCall { Id = "6", Name = "run_terminal", ArgumentsJson = "{\"command\":\"echo hello-agent\"}" });
+            Check("terminal", terminal.Output.Contains("hello-agent"), terminal.Output);
+            tools.UndoLastChange();
+            Check("undo-edit", File.ReadAllText(Path.Combine(root, "src", "Hello.cs")).Contains("old"));
+            var list = tools.Execute(new ToolCall { Id = "7", Name = "list_files", ArgumentsJson = "{}" });
+            Check("list-files", list.Output.Contains("Hello.cs"), list.Output);
+
+            // Approval Ask + reject
+            var askSettings = new AiSettings { Approval = ApprovalMode.Ask };
+            var askTools = new ToolExecutor(askSettings, host, new RejectAll());
+            var rejected = askTools.Execute(new ToolCall { Id = "8", Name = "write_file", ArgumentsJson = "{\"path\":\"x.txt\",\"content\":\"y\"}" });
+            Check("approval-reject", rejected.IsError && !File.Exists(Path.Combine(root, "x.txt")), rejected.Output);
+
+            // JSON tool-call fallback parsing
+            var parsed = Agent.ParseJsonToolCall("```json\n{\"tool\":\"read_file\",\"args\":{\"path\":\"a.cs\"}}\n```");
+            Check("json-toolcall", parsed != null && parsed.Name == "read_file");
+            Check("json-toolcall-none", Agent.ParseJsonToolCall("chỉ là text") == null);
+
+            // Skills select
+            var skills = SkillLibrary.Select("sửa lỗi exception C# WPF", "");
+            Check("skill-select", skills.Count >= 1 && skills.Count <= 2);
+
+            // Storage settings roundtrip with protect
+            string appDir = Path.Combine(root, "appdata");
+            var storage = new Storage(appDir, s => Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s)),
+                s => System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s)));
+            storage.SaveSettings(new AiSettings { BaseUrl = "https://gw/v1", ApiKey = "secret-key", Model = "qwen3.8-flash" });
+            string raw = File.ReadAllText(Path.Combine(appDir, "settings.json"));
+            Check("key-not-plain", !raw.Contains("secret-key"));
+            var loaded = storage.LoadSettings();
+            Check("settings-roundtrip", loaded.ApiKey == "secret-key" && loaded.Model == "qwen3.8-flash");
+
+            // Session roundtrip
+            var history = new System.Collections.Generic.List<ChatMessage>
+            {
+                new ChatMessage("system", "sys"), new ChatMessage("user", "làm tính năng X")
+            };
+            string id = storage.SaveSession(null, history);
+            Check("session", storage.LoadSession(id).Count == 2 && storage.ListSessions().Count == 1);
+
+            // Tool definitions valid
+            Check("tool-defs", ToolExecutor.ToolDefinitions().Count == 14);
+
+            // ---- Candidate Base URL ----
+            var cand = ApiClient.CandidateBaseUrls("https://gw.corp.local");
+            Check("candidate-v1-compatible", cand.Count == 3 && cand[1] == "https://gw.corp.local/v1" &&
+                cand[2] == "https://gw.corp.local/compatible-mode/v1", string.Join(",", cand));
+            Check("candidate-versioned-single", ApiClient.CandidateBaseUrls("https://gw/v1").Count == 1);
+            var candDs = ApiClient.CandidateBaseUrls("https://dashscope-intl.aliyuncs.com");
+            Check("candidate-dashscope", candDs[1].EndsWith("/compatible-mode/v1"), string.Join(",", candDs));
+            Check("candidate-compatible-mode", ApiClient.CandidateBaseUrls("https://gw/compatible-mode")[1] == "https://gw/compatible-mode/v1");
+            Check("normalize-strip-userinfo", ApiClient.NormalizeBaseUrl("https://user:pass@gw/v1?key=abc") == "https://gw/v1");
+            Check("presets", ApiClient.Presets.Exists(x => x.Id == "openrouter" && x.BaseUrl == "https://openrouter.ai/api/v1") &&
+                ApiClient.Presets.Exists(x => x.Id == "openai") &&
+                ApiClient.Presets.Exists(x => x.Id == "custom" && x.BaseUrl == "") &&
+                ApiClient.Presets.Exists(x => x.BaseUrl.Contains("dashscope")));
+            Check("handler-no-redirect", ApiClient.CreateHandler(new AiSettings()).AllowAutoRedirect == false);
+
+            // ---- Mock: /models 404 ở URL trần -> /v1 OK, nhớ resolved ----
+            var mockSettings = new AiSettings { BaseUrl = "https://gw.corp.local", ApiKey = "sk-secretkey123", Model = "qwen3.8-flash" };
+            var mock = new MockHandler(req =>
+                req.RequestUri.AbsolutePath == "/v1/models"
+                    ? MockHandler.Json(200, "{\"data\":[{\"id\":\"qwen3.8-flash\"}]}")
+                    : MockHandler.Json(404, "{\"error\":{\"message\":\"not found sk-secretkey123\"}}"));
+            var client = new ApiClient(mockSettings, mock);
+            var models = client.ListModelsAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Check("mock-models-fallback", models.Count == 1 && mock.Requests.Count == 2 &&
+                mock.Requests[1].Contains("/v1/models"), string.Join(",", mock.Requests));
+            Check("resolved-remembered", client.ResolvedBaseUrl == "https://gw.corp.local/v1" &&
+                mockSettings.ResolvedBaseUrl == "https://gw.corp.local/v1");
+            // Lần sau: resolved thử đầu tiên, 1 request là xong
+            var mock2 = new MockHandler(req => MockHandler.Json(200, "{\"data\":[]}"));
+            new ApiClient(mockSettings, mock2).ListModelsAsync(CancellationToken.None).GetAwaiter().GetResult();
+            Check("resolved-first", mock2.Requests.Count == 1 && mock2.Requests[0].Contains("/v1/models"), string.Join(",", mock2.Requests));
+            // Resolved origin khác (đổi gateway) bị bỏ qua
+            var otherSettings = new AiSettings { BaseUrl = "https://other.local", ResolvedBaseUrl = "https://gw.corp.local/v1" };
+            Check("resolved-other-origin-ignored", new ApiClient(otherSettings, mock2).OrderedCandidates()[0] == "https://other.local");
+
+            // ---- Mock: chat 403 -> /v1 404 -> /compatible-mode/v1 stream OK ----
+            var chatSettings = new AiSettings { BaseUrl = "https://gw2.local", ApiKey = "k", Model = "m" };
+            var chatMock = new MockHandler(req =>
+            {
+                string path = req.RequestUri.AbsolutePath;
+                if (path == "/compatible-mode/v1/chat/completions")
+                    return MockHandler.Sse("data: {\"choices\":[{\"delta\":{\"content\":\"xin chào\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n");
+                return MockHandler.Json(path.StartsWith("/v1") ? 404 : 403, "{\"error\":{\"message\":\"no\"}}");
+            });
+            string reply = "";
+            new ApiClient(chatSettings, chatMock).StreamChatAsync(
+                new List<ChatMessage> { new ChatMessage("user", "hi") }, null, 64,
+                chunk => { if (chunk.Text != null) reply += chunk.Text; }, CancellationToken.None).GetAwaiter().GetResult();
+            Check("mock-chat-candidate-fallback", reply == "xin chào" && chatMock.Requests.Count == 3 &&
+                chatSettings.ResolvedBaseUrl == "https://gw2.local/compatible-mode/v1",
+                reply + " " + string.Join(",", chatMock.Requests));
+
+            // ---- Mock: redirect SSO không follow, lỗi scrub token trong Location ----
+            var ssoMock = new MockHandler(req =>
+            {
+                var r = new HttpResponseMessage(HttpStatusCode.Redirect);
+                r.Headers.Location = new Uri("https://sso.corp.local/login?ticket=ST-secret-ticket&code=abc123");
+                return r;
+            });
+            string ssoError = "";
+            try
+            {
+                new ApiClient(new AiSettings { BaseUrl = "https://gw.local/v1", ApiKey = "sk-secretkey123", Model = "m" }, ssoMock)
+                    .ListModelsAsync(CancellationToken.None).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { ssoError = ex.Message; }
+            Check("redirect-not-followed", ssoMock.Requests.Count == 1 && ssoError.Contains("không follow redirect"), ssoError);
+            Check("redirect-scrubbed", !ssoError.Contains("ST-secret-ticket") && !ssoError.Contains("abc123"), ssoError);
+
+            // ---- Scrub secret trong lỗi HTTP ----
+            var scrubSettings = new AiSettings
+            {
+                BaseUrl = "https://gw.local/v1", ApiKey = "sk-secretkey123", Model = "m",
+                ProxyMode = "manual", ProxyUrl = "http://proxyuser:proxypass@proxy.local:8080",
+                ExtraHeadersJson = "{\"X-Gateway-Token\":\"header-secret-xyz\"}"
+            };
+            var scrubMock = new MockHandler(req => MockHandler.Json(401,
+                "{\"error\":{\"message\":\"bad key sk-secretkey123 Bearer abcdefgh12345678 proxy proxypass header header-secret-xyz https://u:p@gw.local/?api_key=zzz999\"}}"));
+            string scrubError = "";
+            try { new ApiClient(scrubSettings, scrubMock).ListModelsAsync(CancellationToken.None).GetAwaiter().GetResult(); }
+            catch (Exception ex) { scrubError = ex.Message; }
+            Check("error-scrubbed", scrubError.Contains("HTTP 401") && !scrubError.Contains("sk-secretkey123") &&
+                !scrubError.Contains("abcdefgh12345678") && !scrubError.Contains("proxypass") &&
+                !scrubError.Contains("header-secret-xyz") && !scrubError.Contains("zzz999"), scrubError);
+
+            // ---- Checkpoint: sửa + tạo + xóa rồi khôi phục toàn bộ ----
+            var cpTools = new ToolExecutor(new AiSettings { Approval = ApprovalMode.FullAuto }, host, null);
+            File.WriteAllText(Path.Combine(root, "keep.txt"), "bản gốc");
+            File.WriteAllText(Path.Combine(root, "gone.txt"), "sẽ bị xóa");
+            cpTools.Checkpoints.Begin("test lượt sửa");
+            cpTools.Execute(new ToolCall { Id = "c1", Name = "write_file", ArgumentsJson = "{\"path\":\"keep.txt\",\"content\":\"đã sửa\"}" });
+            cpTools.Execute(new ToolCall { Id = "c2", Name = "create_file", ArgumentsJson = "{\"path\":\"new.txt\",\"content\":\"mới\"}" });
+            cpTools.Execute(new ToolCall { Id = "c3", Name = "delete_file", ArgumentsJson = "{\"path\":\"gone.txt\"}" });
+            Check("checkpoint-listed", cpTools.Checkpoints.List().Count >= 1 && cpTools.Checkpoints.List()[0].FileCount == 3);
+            var restored = cpTools.Checkpoints.Restore();
+            Check("checkpoint-restore", restored.Count == 3 &&
+                File.ReadAllText(Path.Combine(root, "keep.txt")) == "bản gốc" &&
+                !File.Exists(Path.Combine(root, "new.txt")) &&
+                File.ReadAllText(Path.Combine(root, "gone.txt")) == "sẽ bị xóa");
+
+            // ---- Rules: AGENTS.md + .vibelor/rules vào system prompt ----
+            File.WriteAllText(Path.Combine(root, "AGENTS.md"), "LUẬT-ROOT: luôn build trước khi báo xong.");
+            Directory.CreateDirectory(Path.Combine(root, ".vibelor", "rules"));
+            File.WriteAllText(Path.Combine(root, ".vibelor", "rules", "style.md"), "LUẬT-STYLE: đặt tên tiếng Việt.");
+            string rules = WorkspaceRules.Load(root, Path.Combine(root, "src", "Hello.cs"));
+            Check("workspace-rules", rules.Contains("LUẬT-ROOT") && rules.Contains("LUẬT-STYLE"), rules);
+            string sysPrompt = PromptBuilder.SystemPrompt(new AiSettings(), host, "làm tính năng");
+            Check("rules-in-system-prompt", sysPrompt.Contains("LUẬT-ROOT"));
+
+            // ---- @folder context ----
+            Directory.CreateDirectory(Path.Combine(root, "mod", "bin"));
+            File.WriteAllText(Path.Combine(root, "mod", "A.cs"), "class A { /* noi-dung-A */ }");
+            File.WriteAllText(Path.Combine(root, "mod", "bin", "junk.cs"), "KHONG-DUOC-NAP");
+            var agent = new Agent(new AiSettings(), host, null);
+            string expanded = agent.ExpandMentions("xem @mod giúp tôi");
+            Check("mention-folder", expanded.Contains("noi-dung-A") && expanded.Contains("mod/A.cs") &&
+                !expanded.Contains("KHONG-DUOC-NAP"), expanded);
+            string expandedFile = agent.ExpandMentions("xem @mod/A.cs");
+            Check("mention-file-still-works", expandedFile.Contains("noi-dung-A"));
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch { }
+        }
+        Console.WriteLine("TOTAL " + _passed + " passed, " + _failed + " failed");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    class RejectAll : IApprovalHandler
+    {
+        public bool Approve(string toolName, string description, FileChange change) { return false; }
+    }
+
+    /// <summary>Mock HTTP cho ApiClient: ghi lại URL đã gọi, trả response theo kịch bản.</summary>
+    class MockHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _respond;
+        public readonly List<string> Requests = new List<string>();
+        public MockHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) { _respond = respond; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request.Method + " " + request.RequestUri);
+            return Task.FromResult(_respond(request));
+        }
+        public static HttpResponseMessage Json(int status, string body)
+        {
+            return new HttpResponseMessage((HttpStatusCode)status)
+            { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        }
+        public static HttpResponseMessage Sse(string body)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent(body, Encoding.UTF8, "text/event-stream") };
+        }
+    }
+}

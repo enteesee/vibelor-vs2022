@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     public class Skill
     {
@@ -55,13 +55,26 @@ namespace IndustrialAI.Core
                     {
                         Id = Path.GetFileNameWithoutExtension(f),
                         Title = Path.GetFileNameWithoutExtension(f),
-                        Keywords = new[] { Path.GetFileNameWithoutExtension(f).ToLowerInvariant() },
+                        Keywords = KeywordsFor(Path.GetFileNameWithoutExtension(f)),
                         Body = body
                     });
                 }
                 catch { /* 1 file skill hỏng không làm sập thư viện */ }
             }
             return list;
+        }
+
+        // Skill file dài đóng kèm phải thắng built-in ngắn: gán keywords thật theo tên file.
+        private static string[] KeywordsFor(string name)
+        {
+            string n = name.ToLowerInvariant();
+            if (n.Contains("vibe") || n.Contains("01")) return new[]{"làm","tạo","build","feature","tính năng","app","chức năng","code","viết"};
+            if (n.Contains("debug") || n.Contains("02")) return new[]{"lỗi","bug","error","exception","crash","không chạy","fix","sửa lỗi","debug"};
+            if (n.Contains("csharp") || n.Contains("03")) return new[]{"c#","csharp",".net","wpf","winforms","asp.net","xaml","nuget","visual studio"};
+            if (n.Contains("vision") || n.Contains("04")) return new[]{"vision","camera","ảnh","opencv","yolo","detection","kiểm tra lỗi","defect","unet","u-net"};
+            if (n.Contains("refactor") || n.Contains("05")) return new[]{"refactor","tối ưu","dọn","clean","đổi tên","rename","test","review","kiểm thử"};
+            if (n.Contains("checkpoint") || n.Contains("06")) return new[]{"checkpoint","rules","context","agents.md","khôi phục","undo","git"};
+            return new[]{ n };
         }
 
         /// <summary>Chọn tối đa 2 skill khớp nhất để ít token.</summary>
@@ -76,6 +89,7 @@ namespace IndustrialAI.Core
                 int score = 0;
                 foreach (var k in s.Keywords) if (t.Contains(k)) score++;
                 if (s.Id == "vibe-coding") score += 1; // nền mặc định
+                if (s.Body != null && s.Body.Length > 2000) score += 2; // skill file dài kỹ lưỡng thắng built-in ngắn
                 scored.Add(new KeyValuePair<int, Skill>(score, s));
             }
             scored.Sort((a, b) => b.Key.CompareTo(a.Key));
@@ -116,6 +130,11 @@ namespace IndustrialAI.Core
                 if (!string.IsNullOrEmpty(host.ActiveFilePath)) sb.AppendLine("File đang mở: " + host.ActiveFilePath);
                 if (!string.IsNullOrEmpty(host.SelectedText))
                     sb.AppendLine("Đoạn đang chọn:\n```\n" + ToolExecutor.Truncate(host.SelectedText, 4000) + "\n```");
+            }
+            if (host != null)
+            {
+                string rules = WorkspaceRules.Load(host.WorkspaceRoot, host.ActiveFilePath);
+                if (rules.Length > 0) { sb.AppendLine(); sb.AppendLine(rules); }
             }
             foreach (var skill in skills)
             {

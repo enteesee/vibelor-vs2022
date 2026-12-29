@@ -1,18 +1,35 @@
-# Industrial AI Assistant — Extension Visual Studio 2022
+# VibeLor — Extension Visual Studio 2022
 
-Trợ lý **vibe code A-Z ngay trong Visual Studio 2022** (Community / Professional / Enterprise, x64), dùng **API OpenAI-compatible** như Industrial Report Studio: gateway nội bộ công ty, Qwen 3.8 Flash, DashScope, OpenRouter, OpenAI… Không cần nâng cấp Visual Studio 2026.
+Trợ lý **vibe code A-Z ngay trong Visual Studio 2022** (Community / Professional / Enterprise, x64), dùng **API OpenAI-compatible** như bản Report Studio: gateway nội bộ công ty, Qwen 3.8 Flash, DashScope, OpenRouter, OpenAI… Không cần nâng cấp Visual Studio 2026, không cần chuyển sang VS Code.
 
-Kiểu Cline / Continue / Copilot, nhưng tối ưu cho **model yếu + ít token + riêng tư nội bộ**: skill định hướng từng bước, code tự kiểm chứng build/test, chỉ gọi Base URL bạn nhập.
+Kiểu Cline / Continue / Copilot, nhưng tối ưu cho **model yếu + ít token + riêng tư nội bộ**: skill định hướng từng bước cho Qwen, agent tự build/test kiểm chứng, chỉ gọi Base URL bạn nhập, không telemetry.
+
+## Giao diện
+
+> Các ảnh dưới đây là **ảnh minh họa dựng lại từ code UI** (`Theme.cs`, `ChatControl.cs`, `SettingsWindow.cs`, `ApprovalDialog.cs` — đúng layout, màu, chữ trong code), **không phải screenshot Visual Studio thật**. Giao diện thật theo theme sáng/tối/blue của Visual Studio của bạn. Dựng lại ảnh bằng `python scripts/render-ui-images.py`.
+
+| Chat/agent (theme tối) | Thẻ chào + chip gợi ý (theme sáng) |
+|---|---|
+| ![Chat VibeLor theme tối](docs/images/chat-dark.png) | ![Chat VibeLor theme sáng](docs/images/chat-light.png) |
+
+| Cài đặt API | Duyệt diff trước khi áp dụng |
+|---|---|
+| ![Cài đặt VibeLor](docs/images/settings-dark.png) | ![Duyệt diff VibeLor](docs/images/approval-diff-dark.png) |
+
+Giao diện gồm: header logo + tên model/gateway đang dùng, nút Lịch sử / Undo / Chat mới / Cài đặt; toolbar chọn chế độ + mức duyệt + đếm token; thẻ tin nhắn có nhãn vai trò (Bạn / VibeLor), thẻ tool có thanh màu và mục **Chi tiết** gập/mở; ô nhập bo góc kèm gợi ý phím tắt; dòng trạng thái có chấm màu (xanh = xong, xanh dương = đang làm, vàng = đã dừng, đỏ = lỗi). Nút và ô nhập bo góc, có hiệu ứng hover/nhấn và viền accent khi focus bằng bàn phím. Toàn bộ nền/chữ/viền lấy từ `EnvironmentColors` của Visual Studio nên đổi theme VS là UI đổi theo ngay, không hardcode nền sáng/tối.
 
 ## Chức năng
 
 ### Chat & Agent
-- **3 chế độ**: `Agent` (tự làm A-Z), `Chat` (hỏi đáp/giải thích), `Plan` (chỉ lập kế hoạch, không sửa file).
-- **Streaming** trả lời realtime, hiện trạng thái suy luận, đếm token vào/ra từng phiên.
-- **Lịch sử chat**: lưu local, mở lại phiên cũ, chat mới.
-- **@file**: gõ `@duong/dan/file.cs` trong prompt để đính kèm nội dung file.
+- **3 chế độ**: `Agent` (tự làm A-Z bằng tool), `Chat` (hỏi đáp/giải thích), `Plan` (chỉ lập kế hoạch, không sửa file).
+- **Streaming** trả lời realtime, hiện trạng thái suy luận/bước đang làm, nút **Dừng** hủy giữa chừng.
+- **Đếm token** vào/ra của phiên ngay trên toolbar.
+- **Lịch sử chat**: lưu local trên máy, mở lại phiên cũ (nhấp đúp), chat mới không mất phiên cũ.
+- **@file / @folder**: gõ `@duong/dan/file.cs` để đính kèm nội dung file, `@thu-muc` để nạp cây thư mục + file text bên trong.
 - Tự nhận **file đang mở + đoạn code đang chọn + tên solution** làm ngữ cảnh.
-- Tự cắt lịch sử theo context window để không tràn token.
+- Tự cắt lịch sử theo context window để không tràn token; chạm giới hạn bước/token thì báo rõ, nhắn "tiếp tục" để làm tiếp.
+- Markdown nhẹ khi hiển thị: khối code, **đậm**, `code` nội dòng, tiêu đề.
+- Chip gợi ý prompt ở thẻ chào: bấm là điền sẵn vào ô nhập.
 
 ### Agent tự làm việc bằng tool
 Agent gọi tool thật, không chỉ nói miệng:
@@ -20,17 +37,17 @@ Agent gọi tool thật, không chỉ nói miệng:
 | Tool | Việc |
 |---|---|
 | `read_file` / `list_files` / `search_text` | Đọc code, cây thư mục, tìm text/regex kèm file:dòng |
-| `edit_file` / `write_file` / `create_file` | Sửa/tạo file, xem **diff màu** trước khi áp dụng |
+| `edit_file` / `write_file` / `create_file` | Sửa/tạo file, xem **diff màu** (nền xanh/đỏ, số dòng, thống kê +thêm/−bớt) trước khi áp dụng |
 | `delete_file` | Xóa file (luôn hỏi, hoàn tác được) |
 | `run_terminal` | Chạy lệnh trong workspace |
 | `build_solution` | Build bằng MSBuild của VS2022 (fallback `dotnet build`) |
 | `run_tests` | Chạy `dotnet test` |
-| `git_status` / `git_diff` | Xem trạng thái/diff git |
+| `git_status` / `git_diff` | Xem trạng thái/diff git (không tự commit/push) |
 | `get_diagnostics` | Đọc Error List của Visual Studio |
 | `open_file` | Mở file tại dòng trong editor |
 
-- **Duyệt thay đổi 3 mức** như Cline: `Ask` (duyệt từng diff/lệnh), `AutoEdit` (tự sửa file, lệnh vẫn hỏi), `FullAuto` (tự làm hết).
-- **Undo** hoàn tác thay đổi file gần nhất.
+- **Duyệt thay đổi 3 mức** như Cline: `Ask` (duyệt từng diff/lệnh, Enter = áp dụng, Esc = từ chối), `AutoEdit` (tự sửa file, lệnh vẫn hỏi), `FullAuto` (tự làm hết).
+- **Undo** hoàn tác thay đổi file gần nhất của agent.
 - Mọi đường dẫn bị **kẹp trong workspace**, không sửa file ngoài solution.
 - **Native tool-calling** nếu model/gateway hỗ trợ; không hỗ trợ thì tự **fallback JSON** theo skill (hợp Qwen/gateway nội bộ).
 - Sau khi sửa code, skill bắt agent **build + test + tự sửa lỗi** tới khi đạt hoặc báo rõ còn lỗi gì. Không bịa kết quả.
@@ -38,70 +55,128 @@ Agent gọi tool thật, không chỉ nói miệng:
 ### Trong editor
 - Chuột phải đoạn code đang chọn: **Giải thích / Sửa lỗi / Refactor / Viết test**.
 - **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Space`.
-- Mở trợ lý: **Tools > Industrial AI Assistant** hoặc `Ctrl+Alt+I`.
+- Mở trợ lý: **Tools > VibeLor** hoặc `Ctrl+Alt+I`.
 
 ### Skill định hướng Qwen 3.8 (ít token)
 - Skill đóng kèm: vibe coding A-Z, debug, C#/.NET/VS2022, AI Vision, refactor/test/review.
 - Chỉ nạp **tối đa 2 skill khớp việc** vào prompt để tiết kiệm token.
-- Thêm skill riêng: thả file `.md` vào thư mục skill (Cài đặt > Thư mục skill), không sửa code. Lần đầu chạy, skill đóng kèm tự copy vào `%AppData%\IndustrialAI\VS2022\skills` để bạn sửa/thêm.
-
-### Giao diện
-- Tool window gọn, hiện đại, **theo theme sáng/tối/blue của Visual Studio** (đổi theme VS là UI đổi theo).
-- Thẻ tool, diff màu xanh/đỏ, hộp duyệt thay đổi rõ ràng.
+- Thêm skill riêng: thả file `.md` vào thư mục skill (Cài đặt > Thư mục skill), không sửa code. Lần đầu chạy, skill đóng kèm tự copy vào `%AppData%\VibeLor\VS2022\skills` để bạn sửa/thêm.
 
 ### Riêng tư & mạng nội bộ
 - Chỉ gọi **Base URL bạn nhập**. Không telemetry, không analytics, không gửi dữ liệu đi nơi khác.
-- **API key mã hóa DPAPI** theo tài khoản Windows, không ghi log, không nằm trong repo.
+- **API key mã hóa DPAPI** theo tài khoản Windows, không ghi log, không nằm trong repo. Cài đặt có tùy chọn hiện/ẩn key khi nhập.
+- Cài đặt, lịch sử chat, skill nằm ở `%AppData%\VibeLor\VS2022` trên máy của bạn.
 - Proxy: hệ thống / thủ công / tắt. Header phụ JSON tùy chọn (không ghi đè Authorization).
-- Kiểm tra kết nối + tải danh sách model ngay trong Cài đặt; gateway chặn `GET /models` vẫn ping chat để xác nhận dùng được.
-- Cài đặt: Base URL, key, model, reasoning effort (low/medium/high), max output tokens, context window, temperature, số bước agent, native tool-calling bật/tắt.
+- **Kiểm tra kết nối** + **Tải model** ngay trong Cài đặt; gateway chặn `GET /models` vẫn ping chat để xác nhận dùng được.
 
 ## Cài đặt nhanh (bản release)
 
-1. Vào **GitHub Releases** của repo này, tải `IndustrialAI.VS2022-x64.zip`, giải nén.
-2. Đóng Visual Studio 2022, double-click `IndustrialAI.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
-3. Mở lại VS2022: **Tools > Industrial AI Assistant** (`Ctrl+Alt+I`).
+1. Vào **GitHub Releases** của repo này, tải `VibeLor.VS2022-x64.zip`, giải nén.
+2. Đóng Visual Studio 2022, double-click `VibeLor.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
+3. Mở lại VS2022: **Tools > VibeLor** (`Ctrl+Alt+I`).
 4. Bấm **Cài đặt**, nhập Base URL + API key + model (ví dụ `qwen3.8-flash`), **Kiểm tra kết nối**, **Lưu**.
-5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp anh"*.
+5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"*.
 
 > Bản release chính thức được build bằng GitHub Actions trên Windows (MSBuild + VSCT) nên menu Tools/chuột phải đầy đủ.
+
+## Cách dùng
+
+### Chọn chế độ và mức duyệt
+- Việc rõ ràng, muốn agent tự làm: **Agent + Ask** (an toàn nhất, duyệt từng diff). Quen rồi thì **AutoEdit** để đỡ bấm; **FullAuto** chỉ khi bạn chấp nhận giao toàn quyền chạy lệnh trong workspace.
+- Hỏi/giải thích code: **Chat**. Việc lớn chưa rõ hướng: **Plan** trước, duyệt kế hoạch rồi chuyển **Agent** bảo làm theo.
+- Đang chạy mà thấy sai hướng: bấm **Dừng**, sửa yêu cầu, gửi lại. Thay đổi đã áp dụng vẫn giữ, **Undo** hoàn tác từng file.
+
+### Viết prompt hiệu quả (nhất là với Qwen Flash)
+- Nêu rõ **kết quả mong muốn + phạm vi file + cách kiểm chứng**: *"Thêm nút xuất Excel cho `Forms/ReportForm.cs`, dùng lại ReportExporter sẵn có, build và chạy test liên quan"* tốt hơn *"làm xuất Excel"*.
+- Đính kèm ngữ cảnh bằng `@duong/dan/file` thay vì để agent tự mò; bôi đen đoạn code rồi chuột phải nếu chỉ hỏi/sửa đoạn đó.
+- Việc lớn thì chia nhỏ từng bước, mỗi bước một prompt — model yếu làm việc nhỏ chắc hơn việc to.
+- Agent báo lỗi build/test còn tồn đọng thì đọc kỹ phần nó báo, đừng bảo "cứ làm tiếp" mù quáng.
+
+### Cài đặt chi tiết
+
+| Mục | Mặc định | Ý nghĩa |
+|---|---|---|
+| Base URL | (trống) | Endpoint OpenAI-compatible, ví dụ `https://gateway-noi-bo/v1` |
+| API key | (trống) | Lưu mã hóa DPAPI, không ghi log |
+| Model | `qwen3.8-flash` | Tên model gateway cung cấp; bấm **Tải model** để xem danh sách |
+| Reasoning effort | `medium` | `low` / `medium` / `high` / không gửi (nếu gateway không hỗ trợ) |
+| Max output tokens | 16384 | Trần token trả lời mỗi lượt |
+| Context window | 250000 | Dùng để cắt lịch sử, tránh tràn context |
+| Temperature | 0.2 | Thấp = ổn định, hợp viết code |
+| Số bước agent tối đa | 40 | Chạm trần thì dừng và báo, nhắn "tiếp tục" |
+| Native tool-calling | Bật | Tắt nếu gateway/model không hỗ trợ tools (tự fallback JSON) |
+| Chế độ duyệt | `Ask` | `Ask` / `AutoEdit` / `FullAuto` |
+| Gợi ý code inline | Tắt | Bật thì tốn token theo mỗi lần gõ |
+| Proxy | `system` | `system` / `manual` (+ Proxy URL) / `off` |
+| Header phụ JSON | (trống) | Header thêm cho gateway nội bộ, không ghi đè Authorization |
+| Thư mục skill .md bổ sung | (trống) | Skill riêng của bạn/thuộc team |
+
+### Xử lý sự cố thường gặp
+- **Không thấy menu Tools > VibeLor**: bản VSIX đóng ngoài Windows có thể thiếu menu — mở qua **View > Other Windows**, hoặc cài bản release build trên Windows.
+- **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.
+- **Model trả lời mà không gọi tool**: tắt **Native tool-calling** để dùng JSON fallback, hoặc đổi model hỗ trợ tools tốt hơn.
+- **Agent chạm giới hạn bước/token**: tăng **Số bước agent tối đa** / **Max output tokens**, hoặc nhắn "tiếp tục".
+- **Diff duyệt hiện sai/khó đọc**: phóng to hộp duyệt (kéo góc), diff có số dòng và nền màu; từ chối (Esc) rồi bảo agent sửa hẹp lại.
+
+## So sánh trung thực với Cline / Continue / Copilot
+
+> Theo hiểu biết tại thời điểm viết (12/2026); các bên cập nhật rất nhanh, hãy kiểm tra lại trước khi quyết định. Bảng này không giấu điểm yếu của VibeLor.
+
+| Tiêu chí | VibeLor | Cline | Continue | GitHub Copilot |
+|---|---|---|---|---|
+| Chạy trong **Visual Studio 2022** | ✅ Mục đích chính | ❌ VS Code (và JetBrains) | ❌ VS Code / JetBrains | ✅ Chính thức |
+| Dùng **gateway nội bộ / Qwen tự host** (OpenAI-compatible) | ✅ Chỉ gọi Base URL bạn nhập | ✅ Nhiều provider | ✅ Nhiều provider | ❌ Theo hiểu biết hiện tại không trỏ được gateway nội bộ tùy ý trong VS2022 |
+| Chi phí | Miễn phí, tự trả token gateway của bạn | Miễn phí, tự trả token | Miễn phí, tự trả token | Thuê bao Copilot |
+| Riêng tư | Không telemetry, key DPAPI trên máy | Mã nguồn mở, tự cấu hình provider | Mã nguồn mở, tự cấu hình | Dữ liệu qua GitHub/Microsoft theo chính sách Copilot |
+| Agent sửa file + duyệt diff | ✅ Ask/AutoEdit/FullAuto, Undo từng file | ✅ Mạnh hơn: checkpoint từng bước, plan/act chín muồi | ✅ Agent mode | ✅ Agent mode trong VS |
+| Gợi ý code inline | ⚠️ Có, đơn giản, tốn token, mặc định tắt | ❌ Không phải thế mạnh | ✅ Autocomplete riêng | ✅ Tốt nhất trong nhóm này |
+| MCP / mở rộng tool | ❌ Chưa có | ✅ Có | ✅ Có | ⚠️ Tùy phiên bản/nền tảng |
+| @file/@folder, ngữ cảnh editor | ✅ Cơ bản | ✅ Phong phú hơn | ✅ Phong phú hơn | ✅ |
+| Tối ưu cho model yếu (Qwen Flash, ít token) | ✅ Skill định hướng + nạp tối đa 2 skill + JSON fallback | ⚠️ Dùng được nhưng prompt nặng hơn | ⚠️ Tùy cấu hình | ❌ Model của GitHub |
+| Độ chín muồi / cộng đồng | ⚠️ Mới, chưa nghiệm thu máy công ty thật | ✅ Lớn, nhiều người dùng | ✅ Lớn | ✅ Lớn nhất |
+
+**Khi nào chọn VibeLor**: bạn bị khóa ở Visual Studio 2022, phải dùng gateway/Qwen nội bộ vì riêng tư hoặc chi phí, và muốn agent tự sửa/build/test với duyệt diff rõ ràng.
+**Khi nào không nên**: bạn dùng VS Code được (Cline/Continue chín muồi hơn, có MCP/checkpoint), hoặc cần gợi ý inline chất lượng cao nhất và không ngại thuê bao + dữ liệu qua GitHub (Copilot), hoặc cần tính năng VibeLor chưa có (MCP, checkpoint nhiều file).
 
 ## Clone về build tích hợp Visual Studio 2022
 
 Yêu cầu: Visual Studio 2022 (17.x) + workload **Visual Studio extension development** + .NET Framework 4.8 targeting pack.
 
 ```powershell
-git clone https://github.com/enteesee/industrial-ai-vs2022.git
-cd industrial-ai-vs2022
+git clone https://github.com/enteesee/vibelor-vs2022.git
+cd vibelor-vs2022
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
 Script tự tìm MSBuild của VS2022, build Release, in đường dẫn file `.vsix`. Cài như bước 2 ở trên.
 
-Hoặc mở `IndustrialAI.VS2022.sln` trong VS2022, chọn project `IndustrialAI.VS2022`, bấm **F5** để chạy thử trong Experimental Instance.
+Hoặc mở `VibeLor.VS2022.sln` trong VS2022, chọn project `VibeLor.VS2022`, bấm **F5** để chạy thử trong Experimental Instance.
 
 Build thủ công:
 
 ```powershell
-msbuild src\IndustrialAI.VS2022\IndustrialAI.VS2022.csproj /p:Configuration=Release /p:Platform=AnyCPU /p:DeployExtension=false /restore
+msbuild src\VibeLor.VS2022\VibeLor.VS2022.csproj /p:Configuration=Release /p:Platform=AnyCPU /p:DeployExtension=false /restore
 ```
 
 ## Cấu trúc repo
 
 ```
-src/IndustrialAI.Core/      Lõi agent (netstandard2.0): API client streaming, tool, diff, skill, storage
-src/IndustrialAI.VS2022/    Extension VS2022 (net48, VSSDK 17.14): package, tool window WPF, VSCT menu, inline completion
-skills/                     Skill .md đóng kèm
-tests/IndustrialAI.Tests/   Test lõi (chạy được cả Linux/Windows)
-scripts/build.ps1           Build trên Windows/VS2022
-scripts/package-vsix.py     Đóng VSIX ngoài Windows (bản dự phòng)
-.github/workflows/          CI Windows build VSIX + GitHub Release zip x64 khi push tag v*
+src/VibeLor.Core/      Lõi agent (netstandard2.0): API client streaming, tool, diff, skill, storage
+src/VibeLor.VS2022/    Extension VS2022 (net48, VSSDK 17.14): package, tool window WPF dựng bằng code
+                       (Theme/ChatControl/SettingsWindow/ApprovalDialog), VSCT menu, inline completion
+skills/                Skill .md đóng kèm
+docs/images/           Ảnh minh họa giao diện (dựng lại từ code UI, không phải screenshot VS thật)
+tests/VibeLor.Tests/   Test lõi (chạy được cả Linux/Windows)
+scripts/build.ps1      Build trên Windows/VS2022
+scripts/package-vsix.py  Đóng VSIX ngoài Windows (bản dự phòng)
+scripts/render-ui-images.py  Dựng lại ảnh minh họa docs/images từ layout/màu/chữ code UI
+.github/workflows/     CI Windows build VSIX + GitHub Release zip x64 khi push tag v*
 ```
 
 ## Test
 
 ```powershell
-dotnet run --project tests\IndustrialAI.Tests -c Release
+dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
 19 test lõi: chuẩn hóa URL, diff, tạo/sửa/đọc/tìm file, chặn đường dẫn ngoài workspace, terminal, undo, duyệt từ chối, parse JSON tool-call, chọn skill, lưu key không dạng rõ, session.
@@ -109,10 +184,11 @@ dotnet run --project tests\IndustrialAI.Tests -c Release
 ## Giới hạn thật (đọc trước khi kỳ vọng)
 
 - Chưa nghiệm thu trên máy công ty thật: gateway/Qwen nội bộ, proxy/CA nội bộ và Visual Studio 2022 Professional của bạn là bước kiểm chứng cuối. Lõi + extension đã build thật và test tự động đạt; menu VSCT chỉ biên dịch đúng trên Windows (CI/release), bản đóng VSIX ngoài Windows có thể thiếu menu Tools/chuột phải, mở tool window qua View > Other Windows.
+- Ảnh giao diện trong README là ảnh minh họa dựng lại từ code UI, không phải screenshot Visual Studio thật; màu sắc thật phụ thuộc theme VS và font Segoe UI/Consolas trên máy bạn.
 - Chất lượng code do model quyết định phần lớn: Qwen 3.8 Flash yếu hơn Claude/GPT, skill + build/test tự sửa giúp giảm lỗi nhưng không biến model yếu thành model mạnh. Thay model ngon hơn chỉ đổi tên model trong Cài đặt.
-- Gợi ý inline tốn token theo mỗi lần gõ, mặc định tắt.
+- Gợi ý inline tốn token theo mỗi lần gõ, mặc định tắt; chất lượng không bằng Copilot.
 - Agent chạy lệnh terminal theo chế độ duyệt; để `FullAuto` là giao toàn quyền chạy lệnh trong workspace, cân nhắc kỹ.
-- Chưa có: sửa nhiều file theo checkpoint từng file như Cline (hiện duyệt từng thay đổi + Undo từng file), @folder/@problems đầy đủ, MCP, tự commit git (cố ý không tự commit/push).
+- Chưa có: checkpoint nhiều file như Cline (hiện duyệt từng thay đổi + Undo từng file), @problems đầy đủ, MCP, tự commit git (cố ý không tự commit/push).
 
 ## Giấy phép
 

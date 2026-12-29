@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using Newtonsoft.Json.Linq;
 
-namespace IndustrialAI.Core
+namespace VibeLor.Core
 {
     /// <summary>Bộ tool của agent. Mọi đường dẫn bị kẹp trong workspace.
     /// Sửa/xóa/chạy lệnh phải qua IApprovalHandler theo ApprovalMode.</summary>
@@ -17,6 +17,7 @@ namespace IndustrialAI.Core
         private readonly IHostServices _host;
         private readonly IApprovalHandler _approval;
         public readonly List<FileChange> Changes = new List<FileChange>();
+        public readonly CheckpointManager Checkpoints;
         private static readonly string[] SkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".idea", "__pycache__" };
         private const int MaxReadChars = 60000;
         private const int MaxOutputChars = 30000;
@@ -24,6 +25,7 @@ namespace IndustrialAI.Core
         public ToolExecutor(AiSettings settings, IHostServices host, IApprovalHandler approval)
         {
             _s = settings; _host = host; _approval = approval;
+            Checkpoints = new CheckpointManager(Root, ResolvePath);
         }
 
         public string Root { get { return _host != null && !string.IsNullOrEmpty(_host.WorkspaceRoot) ? _host.WorkspaceRoot : Directory.GetCurrentDirectory(); } }
@@ -200,6 +202,7 @@ namespace IndustrialAI.Core
             if (!NeedApproval(createOnly ? "create_file" : "write_file",
                     (exists ? "Ghi đè " : "Tạo ") + change.Path, change, true))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
+            Checkpoints.RecordBeforeChange(change.Path, old);
             Directory.CreateDirectory(Path.GetDirectoryName(full));
             File.WriteAllText(full, content, new UTF8Encoding(false));
             change.Applied = true;
@@ -235,6 +238,7 @@ namespace IndustrialAI.Core
             change.Diff = UnifiedDiff.Create(change.Path, content, updated);
             if (!NeedApproval("edit_file", "Sửa " + change.Path, change, true))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
+            Checkpoints.RecordBeforeChange(change.Path, content);
             File.WriteAllText(full, updated, new UTF8Encoding(false));
             change.Applied = true;
             Changes.Add(change); result.Change = change;
@@ -252,6 +256,7 @@ namespace IndustrialAI.Core
             if (_s.Approval != ApprovalMode.FullAuto && _approval != null &&
                 !_approval.Approve("delete_file", "XÓA " + change.Path, change))
                 throw new Exception("Người dùng từ chối xóa " + change.Path);
+            Checkpoints.RecordBeforeChange(change.Path, old);
             File.Delete(full);
             change.Applied = true;
             Changes.Add(change); result.Change = change;

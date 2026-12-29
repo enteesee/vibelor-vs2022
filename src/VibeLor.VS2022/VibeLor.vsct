@@ -12,35 +12,35 @@
     <Buttons>
       <Button guid="guidCommandSet" id="ShowToolWindow" priority="0x0100" type="Button">
         <Parent guid="guidCommandSet" id="GroupTools"/>
-        <Strings><ButtonText>Industrial AI Assistant</ButtonText><ToolTip>Mở trợ lý AI vibe code</ToolTip></Strings>
+        <Strings><ButtonText>VibeLor</ButtonText><ToolTip>Mở trợ lý AI vibe code</ToolTip></Strings>
       </Button>
       <Button guid="guidCommandSet" id="OpenSettings" priority="0x0101" type="Button">
         <Parent guid="guidCommandSet" id="GroupTools"/>
-        <Strings><ButtonText>Industrial AI: Cài đặt API</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Cài đặt API</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="NewChat" priority="0x0102" type="Button">
         <Parent guid="guidCommandSet" id="GroupTools"/>
-        <Strings><ButtonText>Industrial AI: Chat mới</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Chat mới</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="ExplainSelection" priority="0x0100" type="Button">
         <Parent guid="guidCommandSet" id="GroupEditor"/>
-        <Strings><ButtonText>Industrial AI: Giải thích đoạn chọn</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Giải thích đoạn chọn</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="FixSelection" priority="0x0101" type="Button">
         <Parent guid="guidCommandSet" id="GroupEditor"/>
-        <Strings><ButtonText>Industrial AI: Sửa lỗi đoạn chọn</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Sửa lỗi đoạn chọn</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="RefactorSelection" priority="0x0102" type="Button">
         <Parent guid="guidCommandSet" id="GroupEditor"/>
-        <Strings><ButtonText>Industrial AI: Refactor đoạn chọn</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Refactor đoạn chọn</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="AddTestsSelection" priority="0x0103" type="Button">
         <Parent guid="guidCommandSet" id="GroupEditor"/>
-        <Strings><ButtonText>Industrial AI: Viết test cho đoạn chọn</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Viết test cho đoạn chọn</ButtonText></Strings>
       </Button>
       <Button guid="guidCommandSet" id="InlineComplete" priority="0x0104" type="Button">
         <Parent guid="guidCommandSet" id="GroupEditor"/>
-        <Strings><ButtonText>Industrial AI: Gợi ý code tại con trỏ</ButtonText></Strings>
+        <Strings><ButtonText>VibeLor: Gợi ý code tại con trỏ</ButtonText></Strings>
       </Button>
     </Buttons>
   </Commands>
