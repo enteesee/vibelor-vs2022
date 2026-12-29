@@ -1,0 +1,27 @@
+[$RootKey$\Packages\{99ca73e9-0cc6-41ff-8c96-0c55042b7289}]
+@="IndustrialAI.VS2022.IndustrialAIPackage, IndustrialAI.VS2022, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null"
+"InprocServer32"="$WinDir$\SYSTEM32\MSCOREE.DLL"
+"Class"="IndustrialAI.VS2022.IndustrialAIPackage"
+"CodeBase"="$PackageFolder$\IndustrialAI.VS2022.dll"
+"ID"=dword:00000001
+"MinEdition"="Community"
+"ProductVersion"="1.0.0"
+"ProductName"="Industrial AI Assistant"
+"CompanyName"="Enteesee"
+"AllowsBackgroundLoad"=dword:00000001
+
+[$RootKey$\Menus]
+"{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"=", Menus.ctmenu, 1"
+
+[$RootKey$\ToolWindows\{281d1437-c879-4721-bcab-3312a60d58d0}]
+@="{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"
+"Name"="IndustrialAI.VS2022.ChatToolWindow"
+"Style"="Tabbed"
+"Window"="{3ae79031-e1bc-11d0-8f78-00a0c9110057}"
+"Orientation"="Right"
+
+[$RootKey$\AutoLoadPackages\{adfc4e64-0397-11d1-9f4e-00a0c911004f}]
+"{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"=dword:00000002
+
+[$RootKey$\AutoLoadPackages\{f1536ef8-92ec-443c-9ed7-fdadf150da82}]
+"{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"=dword:00000002

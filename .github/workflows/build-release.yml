@@ -1,0 +1,58 @@
+name: Build VSIX (Windows) & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Test core
+        run: dotnet run --project tests/IndustrialAI.Tests -c Release
+
+      - name: Build extension (VS2022 / net48 / x64)
+        run: >
+          msbuild src/IndustrialAI.VS2022/IndustrialAI.VS2022.csproj
+          /p:Configuration=Release /p:Platform=AnyCPU
+          /p:DeployExtension=false /restore /v:m
+
+      - name: Package zip x64
+        shell: pwsh
+        run: |
+          $vsix = Get-ChildItem -Recurse -Filter *.vsix src/IndustrialAI.VS2022/bin/Release | Select-Object -First 1
+          if (-not $vsix) { throw "Không thấy file .vsix sau build" }
+          New-Item -ItemType Directory -Force release/pkg | Out-Null
+          Copy-Item $vsix.FullName release/pkg/IndustrialAI.VS2022.vsix
+          Copy-Item README.md release/pkg/
+          Copy-Item -Recurse skills release/pkg/skills
+          Compress-Archive -Path release/pkg/* -DestinationPath release/IndustrialAI.VS2022-x64.zip -Force
+          Get-FileHash release/IndustrialAI.VS2022-x64.zip -Algorithm SHA256 | Format-List
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IndustrialAI.VS2022-x64
+          path: release/IndustrialAI.VS2022-x64.zip
+
+      - name: GitHub Release (khi push tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/IndustrialAI.VS2022-x64.zip
+          generate_release_notes: true

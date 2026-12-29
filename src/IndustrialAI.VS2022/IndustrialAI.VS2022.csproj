@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyName>IndustrialAI.VS2022</AssemblyName>
+    <RootNamespace>IndustrialAI.VS2022</RootNamespace>
+    <!-- Không dùng XAML/UseWPF: UI dựng bằng code, tham chiếu WPF trực tiếp để build được cả trên Linux lẫn VS2022 -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <!-- VSIX packaging (chỉ chạy trên Windows / Visual Studio 2022) -->
+    <GeneratePkgDefFile Condition="'$(OS)' == 'Windows_NT'">true</GeneratePkgDefFile>
+    <GeneratePkgDefFile Condition="'$(OS)' != 'Windows_NT'">false</GeneratePkgDefFile>
+    <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
+    <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
+    <CreateVsixContainer>true</CreateVsixContainer>
+    <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
+    <CopyOutputSymbolsToOutputDirectory>false</CopyOutputSymbolsToOutputDirectory>
+    <VsixManifest>source.extension.vsixmanifest</VsixManifest>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="PresentationCore" />
+    <Reference Include="PresentationFramework" />
+    <Reference Include="WindowsBase" />
+    <Reference Include="System.Xaml" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Design" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\IndustrialAI.Core\IndustrialAI.Core.csproj" />
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" Condition="'$(OS)' == 'Windows_NT'" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="source.extension.vsixmanifest" />
+    <Content Include="IndustrialAI.VS2022.pkgdef" Condition="'$(OS)' != 'Windows_NT'">
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <VSCTCompile Include="IndustrialAI.vsct" Condition="'$(OS)' == 'Windows_NT'">
+      <ResourceName>Menus.ctmenu</ResourceName>
+    </VSCTCompile>
+    <Content Include="..\..\skills\*.md" Link="skills\%(Filename)%(Extension)">
+      <IncludeInVSIX>true</IncludeInVSIX>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Commands package="guidPackage">
+    <Groups>
+      <Group guid="guidCommandSet" id="GroupTools" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_MENU_TOOLS"/>
+      </Group>
+      <Group guid="guidCommandSet" id="GroupEditor" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN"/>
+      </Group>
+    </Groups>
+    <Buttons>
+      <Button guid="guidCommandSet" id="ShowToolWindow" priority="0x0100" type="Button">
+        <Parent guid="guidCommandSet" id="GroupTools"/>
+        <Strings><ButtonText>Industrial AI Assistant</ButtonText><ToolTip>Mở trợ lý AI vibe code</ToolTip></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="OpenSettings" priority="0x0101" type="Button">
+        <Parent guid="guidCommandSet" id="GroupTools"/>
+        <Strings><ButtonText>Industrial AI: Cài đặt API</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="NewChat" priority="0x0102" type="Button">
+        <Parent guid="guidCommandSet" id="GroupTools"/>
+        <Strings><ButtonText>Industrial AI: Chat mới</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="ExplainSelection" priority="0x0100" type="Button">
+        <Parent guid="guidCommandSet" id="GroupEditor"/>
+        <Strings><ButtonText>Industrial AI: Giải thích đoạn chọn</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="FixSelection" priority="0x0101" type="Button">
+        <Parent guid="guidCommandSet" id="GroupEditor"/>
+        <Strings><ButtonText>Industrial AI: Sửa lỗi đoạn chọn</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="RefactorSelection" priority="0x0102" type="Button">
+        <Parent guid="guidCommandSet" id="GroupEditor"/>
+        <Strings><ButtonText>Industrial AI: Refactor đoạn chọn</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="AddTestsSelection" priority="0x0103" type="Button">
+        <Parent guid="guidCommandSet" id="GroupEditor"/>
+        <Strings><ButtonText>Industrial AI: Viết test cho đoạn chọn</ButtonText></Strings>
+      </Button>
+      <Button guid="guidCommandSet" id="InlineComplete" priority="0x0104" type="Button">
+        <Parent guid="guidCommandSet" id="GroupEditor"/>
+        <Strings><ButtonText>Industrial AI: Gợi ý code tại con trỏ</ButtonText></Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+  <KeyBindings>
+    <KeyBinding guid="guidCommandSet" id="ShowToolWindow" editor="guidVSStd97" key1="I" mod1="Control Alt"/>
+    <KeyBinding guid="guidCommandSet" id="InlineComplete" editor="guidVSStd97" key1="Space" mod1="Control Alt"/>
+  </KeyBindings>
+  <Symbols>
+    <GuidSymbol name="guidPackage" value="{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"/>
+    <GuidSymbol name="guidCommandSet" value="{5a322dbd-e892-4a38-a925-5726ab1c9dba}">
+      <IDSymbol name="GroupTools" value="0x1020"/>
+      <IDSymbol name="GroupEditor" value="0x1021"/>
+      <IDSymbol name="ShowToolWindow" value="0x0100"/>
+      <IDSymbol name="ExplainSelection" value="0x0101"/>
+      <IDSymbol name="FixSelection" value="0x0102"/>
+      <IDSymbol name="RefactorSelection" value="0x0103"/>
+      <IDSymbol name="AddTestsSelection" value="0x0104"/>
+      <IDSymbol name="OpenSettings" value="0x0105"/>
+      <IDSymbol name="NewChat" value="0x0106"/>
+      <IDSymbol name="InlineComplete" value="0x0107"/>
+    </GuidSymbol>
+    <GuidSymbol name="guidSHLMainMenu" value="{d309f791-d603-4a4d-8322-09d137a738ce}">
+      <IDSymbol name="IDM_VS_MENU_TOOLS" value="0x0088"/>
+      <IDSymbol name="IDM_VS_CTXT_CODEWIN" value="0x0430"/>
+    </GuidSymbol>
+    <GuidSymbol name="guidVSStd97" value="{5efc7975-14bc-11cf-9b2b-00aa00573819}"/>
+  </Symbols>
+</CommandTable>

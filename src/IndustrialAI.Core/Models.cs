@@ -1,0 +1,99 @@
+using System;
+using System.Collections.Generic;
+
+namespace IndustrialAI.Core
+{
+    public enum ApprovalMode { Ask, AutoEdit, FullAuto }
+    public enum AgentMode { Chat, Agent, Plan }
+
+    public class AiSettings
+    {
+        public string BaseUrl = "";
+        public string ApiKey = "";
+        public string Model = "qwen3.8-flash";
+        public string ReasoningEffort = "medium"; // low|medium|high|"" (không gửi)
+        public int MaxOutputTokens = 16384;
+        public int ContextWindow = 250000;
+        public double Temperature = 0.2;
+        public ApprovalMode Approval = ApprovalMode.Ask;
+        public AgentMode Mode = AgentMode.Agent;
+        public string ProxyMode = "system"; // system|manual|off
+        public string ProxyUrl = "";
+        public string ExtraHeadersJson = "";
+        public string Language = "vi";
+        public bool InlineCompletion = false;
+        public int InlineDebounceMs = 900;
+        public int TerminalTimeoutSeconds = 180;
+        public int MaxAgentSteps = 40;
+        public string SkillsFolder = "";
+        public bool NativeToolCalling = true;
+    }
+
+    public class ChatMessage
+    {
+        public string Role; // system|user|assistant|tool
+        public string Content;
+        public string ToolCallId;
+        public List<ToolCall> ToolCalls;
+        public ChatMessage() { }
+        public ChatMessage(string role, string content) { Role = role; Content = content; }
+    }
+
+    public class ToolCall
+    {
+        public string Id;
+        public string Name;
+        public string ArgumentsJson;
+    }
+
+    public class ToolResult
+    {
+        public string ToolCallId;
+        public string Name;
+        public string Output;
+        public bool IsError;
+        public FileChange Change; // nếu tool sửa file
+    }
+
+    public class FileChange
+    {
+        public string Path;
+        public string OldContent; // null = file mới
+        public string NewContent;
+        public bool Deleted;
+        public bool Applied;
+        public string Diff;
+    }
+
+    public class UsageInfo
+    {
+        public int PromptTokens;
+        public int CompletionTokens;
+        public int TotalTokens;
+    }
+
+    public class AgentEvent
+    {
+        public string Kind; // text|reasoning|tool_start|tool_result|approval|error|done|usage|step
+        public string Text;
+        public ToolCall Call;
+        public ToolResult Result;
+        public UsageInfo Usage;
+    }
+
+    public interface IApprovalHandler
+    {
+        // Trả true nếu được phép thực thi. change != null khi sửa file (kèm diff).
+        bool Approve(string toolName, string description, FileChange change);
+    }
+
+    public interface IHostServices
+    {
+        string WorkspaceRoot { get; }
+        string ActiveFilePath { get; }
+        string SelectedText { get; }
+        string SolutionName { get; }
+        void OpenFile(string path, int line);
+        string GetDiagnostics(); // lỗi build/Error List nếu host lấy được
+    }
+}
