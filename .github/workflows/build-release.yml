@@ -196,6 +196,21 @@ jobs:
               $skills -notmatch 's\.DisabledWorkspaceRules') {
             throw "PromptBuilder không nạp rule đang bật / không tôn trọng file luật đã tắt"
           }
+          # Full git qua duyet (1.2.23): loi GitTools + panel Git + tick auto Git.
+          # Mat cac moc nay la git thanh trang tri / ne duyet.
+          $gitTools = Get-Content src/VibeLor.Core/GitTools.cs -Raw
+          foreach ($need in @('NeedGitApproval(', 'IsPlanAllowedGit(', '"git_pull"', '"git_merge"', '"git_push"')) {
+            if ($gitTools -notmatch [regex]::Escape($need)) {
+              throw "GitTools.cs mat '$need' (full git qua duyet)"
+            }
+          }
+          $gitWin = Get-Content src/VibeLor.VS2022/GitWindow.cs -Raw
+          if ($gitWin -notmatch 'Pull mới nhất' -or $gitWin -notmatch 'Merge vào branch hiện tại') {
+            throw "GitWindow.cs mat panel pull/merge/push"
+          }
+          if ($settingsUi -notmatch '_autoGit') {
+            throw "SettingsWindow.cs mat tick auto-approve Git"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x

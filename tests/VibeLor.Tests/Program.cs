@@ -198,7 +198,7 @@ class Program
             Check("session", storage.LoadSession(id).Count == 2 && storage.ListSessions().Count == 1);
 
             // Tool definitions valid
-            Check("tool-defs", ToolExecutor.ToolDefinitions().Count == 15); // 14 tool cũ + ask_user_options (1.2.13)
+            Check("tool-defs", ToolExecutor.ToolDefinitions().Count == 34); // 15 cũ + 19 tool git full (1.2.23)
 
             // ---- Candidate Base URL ----
             var cand = ApiClient.CandidateBaseUrls("https://gw.corp.local");
@@ -621,8 +621,131 @@ class Program
             Check("queue-preview-first-line", preview == "Dòng đầu tiên" && extra == 2, preview);
             string longPreview = PromptQueue.FirstLinePreview(new string('a', 200), 90, out extra);
             Check("queue-preview-truncated", longPreview.Length == 90 && longPreview.EndsWith("…") && extra == 0);
+
+            // ---- Full git qua duyệt: repo tạm + remote bare thật ----
+            string gitRoot = Path.Combine(Path.GetTempPath(), "vibelor-git-" + Guid.NewGuid().ToString("N"));
+            string repoA = Path.Combine(gitRoot, "repoA");
+            string bare = Path.Combine(gitRoot, "remote.git");
+            Directory.CreateDirectory(repoA);
+            RunTestProcess("git", "init --bare -b main \"" + bare + "\"", gitRoot);
+            var gitHostA = new FakeHost { WorkspaceRoot = repoA };
+            var approveAll = new ApproveAll();
+            var gitA = new ToolExecutor(new AiSettings { Approval = ApprovalMode.Ask }, gitHostA, approveAll);
+            Func<string, string, ToolResult> ga = (name, json) =>
+                gitA.Execute(new ToolCall { Id = name, Name = name, ArgumentsJson = json });
+            Check("git-init", !ga("git_init", "{\"branch\":\"main\"}").IsError);
+            RunTestProcess("git", "config user.email test@vibelor.local", repoA);
+            RunTestProcess("git", "config user.name VibeLorTest", repoA);
+            File.WriteAllText(Path.Combine(repoA, "a.txt"), "one\n");
+            Check("git-add", !ga("git_add", "{\"paths\":[\"a.txt\"]}").IsError);
+            var commit1 = ga("git_commit", "{\"message\":\"commit one\"}");
+            Check("git-commit", !commit1.IsError && commit1.Output.Contains("commit one"), commit1.Output);
+            Check("git-branch-create-switch", !ga("git_branch",
+                "{\"action\":\"create\",\"name\":\"feature\",\"switch\":true}").IsError);
+            File.WriteAllText(Path.Combine(repoA, "a.txt"), "one\nfeature\n");
+            ga("git_add", "{\"all\":true}");
+            ga("git_commit", "{\"message\":\"feature change\"}");
+            Check("git-branch-switch", !ga("git_branch",
+                "{\"action\":\"switch\",\"name\":\"main\"}").IsError);
+            var merge = ga("git_merge", "{\"ref\":\"feature\"}");
+            Check("git-merge", !merge.IsError && File.ReadAllText(Path.Combine(repoA, "a.txt")).Contains("feature"), merge.Output);
+            Check("git-remote-add", !ga("git_remote",
+                "{\"action\":\"add\",\"name\":\"origin\",\"url\":\"" + bare.Replace("\\", "\\\\") + "\"}").IsError);
+            var push = ga("git_push", "{\"remote\":\"origin\",\"branch\":\"main\",\"set_upstream\":true}");
+            Check("git-push", !push.IsError, push.Output);
+            Check("git-tag", !ga("git_tag", "{\"action\":\"create\",\"name\":\"v1\"}").IsError &&
+                !ga("git_push", "{\"tags\":true}").IsError);
+            var gitLog = ga("git_log", "{\"max_count\":5}");
+            Check("git-log", !gitLog.IsError && gitLog.Output.Contains("feature change"), gitLog.Output);
+            Check("git-status-clean", ga("git_status", "{}").Output.Contains("sạch"));
+            Check("git-approval-asked", approveAll.Count >= 8, "count=" + approveAll.Count);
+
+            // Clone repo B, A đẩy commit mới, B pull code mới nhất
+            var cloneTools = new ToolExecutor(new AiSettings { Approval = ApprovalMode.Ask },
+                new FakeHost { WorkspaceRoot = gitRoot }, new ApproveAll());
+            var clone = cloneTools.Execute(new ToolCall { Id = "clone", Name = "git_clone",
+                ArgumentsJson = "{\"url\":\"" + bare.Replace("\\", "\\\\") + "\",\"directory\":\"repoB\"}" });
+            Check("git-clone", !clone.IsError && File.Exists(Path.Combine(gitRoot, "repoB", "a.txt")), clone.Output);
+            string repoB = Path.Combine(gitRoot, "repoB");
+            RunTestProcess("git", "config user.email test@vibelor.local", repoB);
+            RunTestProcess("git", "config user.name VibeLorTest", repoB);
+            var gitB = new ToolExecutor(new AiSettings { Approval = ApprovalMode.Ask },
+                new FakeHost { WorkspaceRoot = repoB }, new ApproveAll());
+            Func<string, string, ToolResult> gb = (name, json) =>
+                gitB.Execute(new ToolCall { Id = name, Name = name, ArgumentsJson = json });
+            File.WriteAllText(Path.Combine(repoA, "a.txt"), "one\nfeature\nnewest\n");
+            ga("git_add", "{\"all\":true}"); ga("git_commit", "{\"message\":\"newest\"}"); ga("git_push", "{}");
+            var pull = gb("git_pull", "{}");
+            Check("git-pull-latest", !pull.IsError &&
+                File.ReadAllText(Path.Combine(repoB, "a.txt")).Contains("newest"), pull.Output);
+            Check("git-fetch", !gb("git_fetch", "{}").IsError);
+
+            // Conflict: hai bên sửa cùng dòng, pull merge phải báo conflict, abort khôi phục
+            File.WriteAllText(Path.Combine(repoA, "a.txt"), "A-side\nfeature\nnewest\n");
+            ga("git_add", "{\"all\":true}"); ga("git_commit", "{\"message\":\"A side\"}"); ga("git_push", "{}");
+            File.WriteAllText(Path.Combine(repoB, "a.txt"), "B-side\nfeature\nnewest\n");
+            gb("git_add", "{\"all\":true}"); gb("git_commit", "{\"message\":\"B side\"}");
+            var conflictPull = gb("git_pull", "{\"mode\":\"merge\"}");
+            Check("git-pull-conflict-reported", conflictPull.IsError &&
+                conflictPull.Output.Contains("conflict"), conflictPull.Output);
+            Check("git-merge-abort", !gb("git_merge", "{\"action\":\"abort\"}").IsError);
+
+            // Từ chối duyệt = không chạy; nguy hiểm luôn hỏi kể cả tick auto Git
+            var rejectGit = new ToolExecutor(new AiSettings { Approval = ApprovalMode.Ask }, gitHostA, new RejectAll());
+            Check("git-push-rejected", rejectGit.Execute(new ToolCall { Id = "r1", Name = "git_push",
+                ArgumentsJson = "{}" }).IsError);
+            var autoGit = new ToolExecutor(new AiSettings
+                { Approval = ApprovalMode.Custom, AutoApproveGit = true }, gitHostA, new RejectAll());
+            Check("git-auto-fetch-no-ask", !autoGit.Execute(new ToolCall { Id = "r2", Name = "git_fetch",
+                ArgumentsJson = "{}" }).IsError);
+            Check("git-force-push-always-asks", autoGit.Execute(new ToolCall { Id = "r3", Name = "git_push",
+                ArgumentsJson = "{\"force\":true}" }).IsError);
+            Check("git-reset-hard-always-asks", autoGit.Execute(new ToolCall { Id = "r4", Name = "git_reset",
+                ArgumentsJson = "{\"mode\":\"hard\"}" }).IsError);
+            Check("git-clean-dry-run", !autoGit.Execute(new ToolCall { Id = "r5", Name = "git_clean",
+                ArgumentsJson = "{\"dry_run\":true}" }).IsError);
+
+            // Plan chỉ đọc git; tham số nguy hiểm bị validate chặn
+            var planGit = new ToolExecutor(new AiSettings { Mode = AgentMode.Plan }, gitHostA, new ApproveAll());
+            Check("git-plan-log-ok", !planGit.Execute(new ToolCall { Id = "p1", Name = "git_log",
+                ArgumentsJson = "{}" }).IsError);
+            Check("git-plan-push-blocked", planGit.Execute(new ToolCall { Id = "p2", Name = "git_push",
+                ArgumentsJson = "{}" }).IsError);
+            Check("git-plan-branch-list-ok", !planGit.Execute(new ToolCall { Id = "p3", Name = "git_branch",
+                ArgumentsJson = "{\"action\":\"list\"}" }).IsError);
+            Check("git-plan-branch-create-blocked", planGit.Execute(new ToolCall { Id = "p4", Name = "git_branch",
+                ArgumentsJson = "{\"action\":\"create\",\"name\":\"x\"}" }).IsError);
+            Check("git-invalid-branch-blocked", ga("git_branch",
+                "{\"action\":\"create\",\"name\":\"--upload-pack=evil\"}").IsError);
+            Check("git-remote-password-url-blocked", ga("git_remote",
+                "{\"action\":\"add\",\"name\":\"evil\",\"url\":\"https://user:secret@example.com/r.git\"}").IsError);
+            try { Directory.Delete(gitRoot, true); } catch { }
+
         Console.WriteLine("TOTAL " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
+    }
+
+    static void RunTestProcess(string fileName, string arguments, string workDir)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = fileName, Arguments = arguments, WorkingDirectory = workDir,
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        using (var p = System.Diagnostics.Process.Start(psi))
+        {
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit();
+        }
+    }
+
+    class ApproveAll : IApprovalHandler
+    {
+        public int Count;
+        public bool Approve(string toolName, string description, FileChange change, ChangeKind kind)
+        { Count++; return true; }
     }
 
     class RejectAll : IApprovalHandler

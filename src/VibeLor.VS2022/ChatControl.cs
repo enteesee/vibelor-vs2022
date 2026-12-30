@@ -47,7 +47,7 @@ namespace VibeLor.VS2022
         private Button _queueResumeBtn, _queueClearBtn;
         private string _stashedDraft; // bản nháp cất tạm khi sửa mục hàng đợi
         private bool _sendIconIsCheck; // icon nút Gửi đang là dấu tick Lưu
-        private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn;
+        private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn, _gitBtn;
         private ComboBox _modeCombo, _approvalCombo, _modelCombo;
         private Button _scrollDownBtn;
         private StackPanel _streamingPanel;
@@ -168,6 +168,10 @@ namespace VibeLor.VS2022
             _checkpointBtn = Theme.GhostButton("Checkpoint");
             _checkpointBtn.ToolTip = "Khôi phục toàn bộ file về trạng thái trước lượt agent gần nhất";
             _checkpointBtn.Click += (s, e) => RestoreCheckpoint();
+            _gitBtn = Theme.GhostButton("Git");
+            _gitBtn.ToolTip = "Panel Git: pull code mới nhất, merge, push, commit, branch, stash… mọi thao tác ghi qua hộp duyệt";
+            _gitBtn.Click += (s, e) => OpenGit();
+            actions.Children.Add(_gitBtn);
             actions.Children.Add(_newBtn);
             actions.Children.Add(_historyBtn);
             actions.Children.Add(_undoBtn);
@@ -1056,6 +1060,18 @@ namespace VibeLor.VS2022
                 AddSystemCard("Chưa có Base URL. Bấm Cài đặt để nhập API (gateway nội bộ, Qwen 3.8) trước khi chat.");
         }
 
+        public void OpenGit()
+        {
+            var win = new GitWindow(_settings, _storage, _host);
+            var owner = Application.Current != null ? Application.Current.MainWindow : null;
+            if (owner != null && owner.IsLoaded)
+            {
+                win.Owner = owner;
+                win.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            win.ShowDialog();
+        }
+
         public void OpenSettings()
         {
             // Đang xử lý vẫn mở Cài đặt được (user chốt 30/12/2026): sửa + lưu
@@ -1555,6 +1571,25 @@ namespace VibeLor.VS2022
                 case "run_tests": return "Chạy test";
                 case "git_status": return "Git status";
                 case "git_diff": return "Git diff";
+                case "git_log": return "Git log";
+                case "git_branch": return "Git branch";
+                case "git_remote": return "Git remote";
+                case "git_add": return "Git add";
+                case "git_commit": return "Git commit";
+                case "git_fetch": return "Git fetch";
+                case "git_pull": return "Git pull";
+                case "git_push": return "Git push";
+                case "git_merge": return "Git merge";
+                case "git_rebase": return "Git rebase";
+                case "git_stash": return "Git stash";
+                case "git_restore": return "Git restore";
+                case "git_reset": return "Git reset";
+                case "git_tag": return "Git tag";
+                case "git_cherry_pick": return "Git cherry-pick";
+                case "git_revert": return "Git revert";
+                case "git_clean": return "Git clean";
+                case "git_init": return "Git init";
+                case "git_clone": return "Git clone";
                 case "get_diagnostics": return "Đọc lỗi (Error List)";
                 case "open_file": return "Mở file";
                 case "ask_user_options": return "Hỏi chọn phương án";

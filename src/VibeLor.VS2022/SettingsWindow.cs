@@ -28,7 +28,7 @@ namespace VibeLor.VS2022
         private ComboBox _reasoning, _proxyMode, _approval;
         private TextBox _maxTokens, _context, _temperature, _maxSteps, _firstByteTimeout, _idleTimeout;
         private CheckBox _inline, _nativeTools, _showKey, _showOnStartup;
-        private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest;
+        private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest, _autoGit;
         private bool _syncingApproval;
         private Button _testBtn, _modelsBtn, _saveBtn;
         private TextBlock _status;
@@ -302,7 +302,8 @@ namespace VibeLor.VS2022
             _autoDelete = Theme.Check("Xóa file (cân nhắc kỹ)", _s.AutoApproveDeleteFile);
             _autoTerminal = Theme.Check("Chạy lệnh terminal (cân nhắc kỹ)", _s.AutoApproveTerminal);
             _autoBuildTest = Theme.Check("Build / chạy test", _s.AutoApproveBuildTest);
-            foreach (var cb in new[] { _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest })
+            _autoGit = Theme.Check("Git: add/commit/fetch/pull/merge/push… (thao tác nguy hiểm như force push, reset --hard, clean luôn hỏi riêng)", _s.AutoApproveGit);
+            foreach (var cb in new[] { _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest, _autoGit })
             {
                 cb.Margin = new Thickness(0, 2, 0, 2);
                 cb.Checked += (s2, e2) => OnApprovalTickChanged();
@@ -318,7 +319,8 @@ namespace VibeLor.VS2022
                     AutoApproveCreateFile = _autoCreate.IsChecked == true,
                     AutoApproveDeleteFile = _autoDelete.IsChecked == true,
                     AutoApproveTerminal = _autoTerminal.IsChecked == true,
-                    AutoApproveBuildTest = _autoBuildTest.IsChecked == true
+                    AutoApproveBuildTest = _autoBuildTest.IsChecked == true,
+                    AutoApproveGit = _autoGit.IsChecked == true
                 };
                 tmp.ApplyApprovalPreset((ApprovalMode)_approval.SelectedIndex);
                 _syncingApproval = true;
@@ -329,6 +331,7 @@ namespace VibeLor.VS2022
                     _autoDelete.IsChecked = tmp.AutoApproveDeleteFile;
                     _autoTerminal.IsChecked = tmp.AutoApproveTerminal;
                     _autoBuildTest.IsChecked = tmp.AutoApproveBuildTest;
+                    _autoGit.IsChecked = tmp.AutoApproveGit;
                 }
                 finally { _syncingApproval = false; }
                 RefreshApprovalPills();
@@ -860,6 +863,7 @@ namespace VibeLor.VS2022
                 AutoApproveDeleteFile = _autoDelete.IsChecked == true,
                 AutoApproveTerminal = _autoTerminal.IsChecked == true,
                 AutoApproveBuildTest = _autoBuildTest.IsChecked == true,
+                AutoApproveGit = _autoGit.IsChecked == true,
                 Mode = _s.Mode,
                 InlineCompletion = _inline.IsChecked == true,
                 ShowOnStartup = _showOnStartup.IsChecked == true,
@@ -914,6 +918,7 @@ namespace VibeLor.VS2022
             _s.AutoApproveDeleteFile = draft.AutoApproveDeleteFile;
             _s.AutoApproveTerminal = draft.AutoApproveTerminal;
             _s.AutoApproveBuildTest = draft.AutoApproveBuildTest;
+            _s.AutoApproveGit = draft.AutoApproveGit;
             _s.InlineCompletion = draft.InlineCompletion;
             _s.ShowOnStartup = draft.ShowOnStartup;
             _s.ProxyMode = draft.ProxyMode;

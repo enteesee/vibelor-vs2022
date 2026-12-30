@@ -25,6 +25,7 @@ namespace VibeLor.VS2022
                 case ChangeKind.DeleteFile: return "Xóa file";
                 case ChangeKind.Terminal: return "Chạy lệnh";
                 case ChangeKind.BuildTest: return "Build / test";
+                case ChangeKind.Git: return "Git";
                 default: return "Thay đổi";
             }
         }
@@ -32,6 +33,11 @@ namespace VibeLor.VS2022
         public ApprovalDialog(string toolName, string description, FileChange change, ChangeKind kind)
         {
             bool isDelete = change != null && change.Deleted;
+            // Git nguy hiểm (force push/reset --hard/clean...): mô tả bắt đầu
+            // "NGUY HIỂM:" do lõi git gắn — hộp duyệt đỏ, Enter = từ chối,
+            // không cho tick tự duyệt loại này.
+            bool gitDangerous = kind == ChangeKind.Git && description != null &&
+                                description.StartsWith("NGUY HIỂM:");
             bool hasDiff = change != null && !string.IsNullOrEmpty(change.Diff);
             Title = "VibeLor — Duyệt thay đổi";
             var work = SystemParameters.WorkArea;
@@ -47,7 +53,7 @@ namespace VibeLor.VS2022
             // Header: Grid 2 cột (* + Auto) để mô tả dài tự xuống dòng, không đẩy chip tool ra khỏi khung
             var header = new StackPanel { Margin = new Thickness(2, 0, 0, 10) };
             header.Children.Add(Theme.RoleHeader("AI cần xác nhận — " + KindLabel(kind),
-                kind == ChangeKind.DeleteFile || kind == ChangeKind.Terminal ? Theme.Danger : Theme.AccentGradient));
+                kind == ChangeKind.DeleteFile || kind == ChangeKind.Terminal || gitDangerous ? Theme.Danger : Theme.AccentGradient));
             var titleRow = new Grid();
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -121,21 +127,30 @@ namespace VibeLor.VS2022
             var always = Theme.Check(
                 "Tự duyệt loại này từ nay (" + KindLabel(kind) + ") — đổi lại trong Cài đặt > Quyền agent", false);
             always.Margin = new Thickness(2, 0, 0, 10);
-            footer.Children.Add(always);
+            if (gitDangerous)
+            {
+                // Nguy hiểm luôn hỏi từng lần: ẩn tick tự duyệt, thay bằng cảnh báo.
+                var warn = Theme.Text("Thao tác git nguy hiểm luôn hỏi từng lần, tick tự duyệt Git không áp dụng cho thao tác này.", 12, true);
+                warn.Foreground = Theme.Danger;
+                warn.Margin = new Thickness(2, 0, 0, 10);
+                footer.Children.Add(warn);
+            }
+            else footer.Children.Add(always);
             var footerRow = new DockPanel();
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            bool dangerous = isDelete || toolName == "run_terminal";
+            bool dangerous = isDelete || toolName == "run_terminal" || gitDangerous;
             var reject = Theme.Button("Từ chối");
             reject.IsCancel = true;
             reject.IsDefault = dangerous; // Enter không được duyệt xóa/chạy lệnh
-            var accept = Theme.Button(isDelete ? "Xóa file" : toolName == "run_terminal" ? "Chạy lệnh" : "Áp dụng", true);
+            var accept = Theme.Button(isDelete ? "Xóa file" : toolName == "run_terminal" ? "Chạy lệnh"
+                : gitDangerous ? "Vẫn thực hiện" : kind == ChangeKind.Git ? "Thực hiện git" : "Áp dụng", true);
             accept.IsDefault = !dangerous;
             accept.Margin = new Thickness(0);
-            if (isDelete) { accept.Background = Theme.Danger; accept.BorderBrush = Theme.Danger; }
+            if (isDelete || gitDangerous) { accept.Background = Theme.Danger; accept.BorderBrush = Theme.Danger; }
             reject.Padding = new Thickness(16, 7, 16, 8);
             accept.Padding = new Thickness(18, 7, 18, 8);
             reject.Click += (s, e) => { Approved = false; Close(); };
-            accept.Click += (s, e) => { Approved = true; AlwaysApprove = always.IsChecked == true; Close(); };
+            accept.Click += (s, e) => { Approved = true; AlwaysApprove = !gitDangerous && always.IsChecked == true; Close(); };
             buttons.Children.Add(reject);
             buttons.Children.Add(accept);
             DockPanel.SetDock(buttons, Dock.Right);
@@ -230,6 +245,7 @@ namespace VibeLor.VS2022
                     case ChangeKind.DeleteFile: _settings.AutoApproveDeleteFile = true; break;
                     case ChangeKind.Terminal: _settings.AutoApproveTerminal = true; break;
                     case ChangeKind.BuildTest: _settings.AutoApproveBuildTest = true; break;
+                    case ChangeKind.Git: _settings.AutoApproveGit = true; break;
                 }
                 _settings.Approval = ApprovalMode.Custom;
                 try { if (_storage != null) _storage.SaveSettings(_settings); } catch { }

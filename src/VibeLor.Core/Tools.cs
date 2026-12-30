@@ -11,7 +11,7 @@ namespace VibeLor.Core
 {
     /// <summary>Bộ tool của agent. Mọi đường dẫn bị kẹp trong workspace.
     /// Sửa/xóa/chạy lệnh phải qua IApprovalHandler theo ApprovalMode.</summary>
-    public class ToolExecutor
+    public partial class ToolExecutor
     {
         private readonly AiSettings _s;
         private readonly IHostServices _host;
@@ -82,8 +82,8 @@ namespace VibeLor.Core
         // Plan vẫn được hỏi chọn phương án: đó chính là lúc cần user chốt hướng
         // trước khi sang Agent thực thi (kiểu Cline plan mode).
         private static readonly string[] PlanTools =
-            { "read_file", "list_files", "search_text", "git_status", "git_diff", "get_diagnostics",
-              "ask_user_options" };
+            { "read_file", "list_files", "search_text", "git_status", "git_diff", "git_log",
+              "get_diagnostics", "ask_user_options" };
 
         public ToolResult Execute(ToolCall call)
         {
@@ -96,17 +96,21 @@ namespace VibeLor.Core
                 result.Output = "LỖI: Chế độ Chat không chạy tool. Chuyển sang Agent nếu muốn sửa file/chạy lệnh.";
                 return result;
             }
-            if (_s.Mode == AgentMode.Plan && Array.IndexOf(PlanTools, call.Name) < 0)
-            {
-                result.IsError = true;
-                result.Output = "LỖI: Chế độ Plan chỉ được đọc (read_file/list_files/search_text/git/diagnostics), không chạy '" + call.Name + "'.";
-                return result;
-            }
             try
             {
                 JObject args;
                 try { args = string.IsNullOrWhiteSpace(call.ArgumentsJson) ? new JObject() : JObject.Parse(call.ArgumentsJson); }
                 catch { throw new Exception("Arguments không phải JSON hợp lệ: " + Truncate(call.ArgumentsJson, 300)); }
+                // Plan chỉ đọc: tool git ghi (kể cả action ghi trong git_branch/
+                // git_stash...) bị chặn ở tầng thực thi, không chỉ lọc quảng bá.
+                if (_s.Mode == AgentMode.Plan &&
+                    Array.IndexOf(PlanTools, call.Name) < 0 &&
+                    !(IsGitTool(call.Name) && IsPlanAllowedGit(call.Name, args)))
+                {
+                    result.IsError = true;
+                    result.Output = "LỖI: Chế độ Plan chỉ được đọc (read_file/list_files/search_text/git đọc/diagnostics), không chạy '" + call.Name + "'. Chuyển sang Agent nếu muốn thao tác git ghi (vẫn qua hộp duyệt).";
+                    return result;
+                }
                 switch (call.Name)
                 {
                     case "read_file": result.Output = ReadFile(args); break;
@@ -119,8 +123,6 @@ namespace VibeLor.Core
                     case "run_terminal": result.Output = RunTerminal(args); break;
                     case "build_solution": result.Output = BuildOrTest(args, false); break;
                     case "run_tests": result.Output = BuildOrTest(args, true); break;
-                    case "git_status": result.Output = RunProcess("git", "status --short --branch", Root, 60); break;
-                    case "git_diff": result.Output = Truncate(RunProcess("git", "diff --stat", Root, 60) + "\n" + RunProcess("git", "diff", Root, 60), MaxOutputChars); break;
                     case "get_diagnostics":
                         result.Output = _host != null ? (_host.GetDiagnostics() ?? "(không có diagnostics)") : "(host không hỗ trợ)";
                         break;
@@ -130,7 +132,9 @@ namespace VibeLor.Core
                         if (_host != null) _host.OpenFile(p, (int?)args["line"] ?? 1);
                         result.Output = "Đã mở " + Rel(p);
                         break;
-                    default: throw new Exception("Tool không tồn tại: " + call.Name);
+                    default:
+                        if (IsGitTool(call.Name)) { result.Output = ExecuteGit(call.Name, args); break; }
+                        throw new Exception("Tool không tồn tại: " + call.Name);
                 }
             }
             catch (Exception ex)
@@ -511,6 +515,12 @@ namespace VibeLor.Core
 
         public string RunProcess(string fileName, string arguments, string workDir, int timeoutSeconds)
         {
+            return RunProcess(fileName, arguments, workDir, timeoutSeconds, null);
+        }
+
+        public string RunProcess(string fileName, string arguments, string workDir, int timeoutSeconds,
+            Dictionary<string, string> environment)
+        {
             var psi = new ProcessStartInfo
             {
                 FileName = fileName,
@@ -523,6 +533,8 @@ namespace VibeLor.Core
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            if (environment != null)
+                foreach (var kv in environment) psi.EnvironmentVariables[kv.Key] = kv.Value;
             using (var p = new Process { StartInfo = psi })
             {
                 var sb = new StringBuilder();
@@ -638,8 +650,48 @@ namespace VibeLor.Core
                     new JObject { ["target"] = str(".sln/.csproj (trống = tự tìm)"), ["configuration"] = str("Debug/Release") }, new string[0]),
                 tool("run_tests", "Chạy dotnet test.",
                     new JObject { ["target"] = str(".sln/.csproj test"), ["configuration"] = str("Debug/Release") }, new string[0]),
-                tool("git_status", "git status --short --branch", new JObject(), new string[0]),
-                tool("git_diff", "git diff hiện tại", new JObject(), new string[0]),
+                tool("git_status", "Trạng thái git: branch, upstream ahead/behind, file thay đổi. Đọc, không cần duyệt.",
+                    new JObject { ["path"] = str("Giới hạn 1 file/thư mục") }, new string[0]),
+                tool("git_diff", "Diff git (stat + nội dung). staged=true xem phần đã stage.",
+                    new JObject { ["staged"] = boolean("Diff phần đã stage"), ["ref"] = str("So với ref này"), ["path"] = str("Giới hạn 1 file") }, new string[0]),
+                tool("git_log", "Lịch sử commit (oneline, decorate).",
+                    new JObject { ["max_count"] = num("Số commit, mặc định 20"), ["ref"] = str("Branch/ref"), ["path"] = str("Chỉ commit đụng file này") }, new string[0]),
+                tool("git_branch", "Branch: action=list|create|switch|rename|delete. Ghi qua hộp duyệt; delete force=true luôn hỏi.",
+                    new JObject { ["action"] = str("list|create|switch|rename|delete"), ["name"] = str("Tên branch"), ["new_name"] = str("Tên mới khi rename"), ["from_ref"] = str("Tạo từ ref"), ["switch"] = boolean("Tạo xong chuyển sang"), ["force"] = boolean("Xóa ép -D (nguy hiểm)") }, new string[0]),
+                tool("git_remote", "Remote: action=list|add|set_url|remove. URL không chứa mật khẩu/token.",
+                    new JObject { ["action"] = str("list|add|set_url|remove"), ["name"] = str("Tên remote, vd origin"), ["url"] = str("URL remote") }, new string[0]),
+                tool("git_add", "Stage file để commit (qua duyệt). all=true stage mọi thay đổi.",
+                    new JObject { ["paths"] = new JObject { ["type"] = "array", ["description"] = "Danh sách file tương đối workspace", ["items"] = new JObject { ["type"] = "string" } }, ["all"] = boolean("Stage tất cả -A") }, new string[0]),
+                tool("git_commit", "Commit phần đã stage (qua duyệt). all=true kèm file tracked thay đổi; amend nguy hiểm luôn hỏi.",
+                    new JObject { ["message"] = str("Nội dung commit"), ["all"] = boolean("commit -a"), ["amend"] = boolean("Sửa commit gần nhất") }, new[] { "message" }),
+                tool("git_fetch", "Tải code mới nhất từ remote, chưa merge (qua duyệt).",
+                    new JObject { ["remote"] = str("vd origin"), ["branch"] = str("Branch"), ["prune"] = boolean("Dọn branch remote đã xóa") }, new string[0]),
+                tool("git_pull", "Pull code mới nhất về branch hiện tại (qua duyệt). mode=ff_only (mặc định, an toàn)|merge|rebase.",
+                    new JObject { ["remote"] = str("vd origin"), ["branch"] = str("Branch"), ["mode"] = str("ff_only|merge|rebase") }, new string[0]),
+                tool("git_push", "Push lên remote (qua duyệt). set_upstream cho branch mới; force=force-with-lease nguy hiểm luôn hỏi; delete_branch xóa branch remote.",
+                    new JObject { ["remote"] = str("vd origin"), ["branch"] = str("Branch"), ["set_upstream"] = boolean("push -u"), ["force"] = boolean("Ép push (nguy hiểm)"), ["tags"] = boolean("Push kèm tag"), ["delete_branch"] = str("Xóa branch này trên remote") }, new string[0]),
+                tool("git_merge", "Merge branch/ref vào branch hiện tại (qua duyệt). action=abort|continue khi conflict.",
+                    new JObject { ["ref"] = str("Branch/ref cần merge"), ["action"] = str("abort|continue"), ["no_ff"] = boolean("Luôn tạo merge commit"), ["squash"] = boolean("Gộp thành 1 thay đổi chưa commit") }, new string[0]),
+                tool("git_rebase", "Rebase lên onto (nguy hiểm, luôn hỏi) hoặc action=abort|continue|skip.",
+                    new JObject { ["onto"] = str("Branch/ref đích"), ["action"] = str("abort|continue|skip") }, new string[0]),
+                tool("git_stash", "Stash: action=list|show|push|pop|apply|drop. drop nguy hiểm luôn hỏi.",
+                    new JObject { ["action"] = str("list|show|push|pop|apply|drop"), ["message"] = str("Ghi chú khi push"), ["include_untracked"] = boolean("Kèm file untracked"), ["ref"] = str("stash@{0}") }, new string[0]),
+                tool("git_restore", "staged=true bỏ stage (giữ nội dung); mặc định bỏ thay đổi chưa commit (nguy hiểm, luôn hỏi).",
+                    new JObject { ["paths"] = new JObject { ["type"] = "array", ["description"] = "Danh sách file tương đối workspace", ["items"] = new JObject { ["type"] = "string" } }, ["staged"] = boolean("Chỉ bỏ stage"), ["source"] = str("Khôi phục từ ref này") }, new string[0]),
+                tool("git_reset", "Reset soft|mixed|hard về ref (mặc định HEAD). hard mất thay đổi chưa commit, luôn hỏi.",
+                    new JObject { ["mode"] = str("soft|mixed|hard"), ["ref"] = str("Mặc định HEAD") }, new string[0]),
+                tool("git_tag", "Tag: action=list|create|delete. Push tag bằng git_push tags=true.",
+                    new JObject { ["action"] = str("list|create|delete"), ["name"] = str("Tên tag"), ["ref"] = str("Gắn tại ref"), ["message"] = str("Annotated tag") }, new string[0]),
+                tool("git_cherry_pick", "Cherry-pick commit vào branch hiện tại, hoặc action=abort|continue.",
+                    new JObject { ["ref"] = str("Commit/ref"), ["action"] = str("abort|continue") }, new string[0]),
+                tool("git_revert", "Revert commit (tạo commit đảo ngược), hoặc action=abort|continue.",
+                    new JObject { ["ref"] = str("Commit/ref"), ["action"] = str("abort|continue") }, new string[0]),
+                tool("git_clean", "Xóa file untracked. Mặc định dry_run=true chỉ liệt kê; xóa thật cần dry_run=false+force=true, luôn hỏi.",
+                    new JObject { ["dry_run"] = boolean("Mặc định true: chỉ xem"), ["force"] = boolean("Bắt buộc khi xóa thật"), ["directories"] = boolean("Kèm thư mục"), ["paths"] = new JObject { ["type"] = "array", ["description"] = "Danh sách file tương đối workspace", ["items"] = new JObject { ["type"] = "string" } } }, new string[0]),
+                tool("git_init", "Tạo git repo tại workspace (qua duyệt).",
+                    new JObject { ["branch"] = str("Tên branch đầu, vd main") }, new string[0]),
+                tool("git_clone", "Clone repo vào thư mục con trong workspace (qua duyệt). URL không chứa mật khẩu/token.",
+                    new JObject { ["url"] = str("URL repo"), ["directory"] = str("Thư mục con đích"), ["branch"] = str("Branch cần clone") }, new[] { "url", "directory" }),
                 tool("get_diagnostics", "Lấy lỗi/cảnh báo Error List của Visual Studio", new JObject(), new string[0]),
                 tool("ask_user_options",
                     "Hỏi người dùng chọn MỘT phương án trong list gợi ý (kiểu Cline). Dùng khi có từ 2 hướng sửa/làm hợp lý trở lên, yêu cầu mơ hồ, hoặc phương án có đánh đổi/rủi ro khác nhau cần người dùng chốt. Đặt phương án khuyến nghị đầu tiên, ghi '(khuyến nghị)' trong label, description nêu hệ quả/đánh đổi ngắn. Người dùng chọn xong hệ thống trả lựa chọn — thực thi đúng phương án đó. Không dùng cho việc hiển nhiên/chỉ có một cách đúng.",

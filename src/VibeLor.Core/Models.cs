@@ -6,7 +6,7 @@ namespace VibeLor.Core
     public enum ApprovalMode { Ask, AutoEdit, FullAuto, Custom }
     /// Loại thay đổi agent có thể làm; user tick auto-approve riêng từng loại (kiểu Cline).
     /// Loại nào KHÔNG tick thì agent phải hỏi confirm trước TỪNG thay đổi loại đó.
-    public enum ChangeKind { EditFile, CreateFile, DeleteFile, Terminal, BuildTest }
+    public enum ChangeKind { EditFile, CreateFile, DeleteFile, Terminal, BuildTest, Git }
     public enum AgentMode { Chat, Agent, Plan }
 
     /// <summary>Một luật người dùng tự thêm trong Cài đặt > Luật của tôi.
@@ -118,6 +118,9 @@ namespace VibeLor.Core
         public bool AutoApproveDeleteFile = false;
         public bool AutoApproveTerminal = false;
         public bool AutoApproveBuildTest = false;
+        // Thao tác git ghi (add/commit/pull/merge/push...). Thao tác nguy hiểm
+        // (force push/reset --hard/clean...) LUÔN hỏi kể cả khi tick này bật.
+        public bool AutoApproveGit = false;
 
         /// Áp preset: Ask = không tự duyệt gì; AutoEdit = tự sửa+tạo file (xóa/lệnh/build vẫn hỏi);
         /// FullAuto = tự duyệt mọi loại. Custom = giữ nguyên tick user chọn.
@@ -130,6 +133,7 @@ namespace VibeLor.Core
             AutoApproveDeleteFile = mode == ApprovalMode.FullAuto;
             AutoApproveTerminal = mode == ApprovalMode.FullAuto;
             AutoApproveBuildTest = mode == ApprovalMode.FullAuto;
+            AutoApproveGit = mode == ApprovalMode.FullAuto;
         }
 
         public bool IsAutoApproved(ChangeKind kind)
@@ -141,6 +145,7 @@ namespace VibeLor.Core
                 case ChangeKind.DeleteFile: return AutoApproveDeleteFile;
                 case ChangeKind.Terminal: return AutoApproveTerminal;
                 case ChangeKind.BuildTest: return AutoApproveBuildTest;
+                case ChangeKind.Git: return AutoApproveGit;
                 default: return false;
             }
         }
@@ -210,6 +215,7 @@ namespace VibeLor.Core
             AutoApproveDeleteFile = other.AutoApproveDeleteFile;
             AutoApproveTerminal = other.AutoApproveTerminal;
             AutoApproveBuildTest = other.AutoApproveBuildTest;
+            AutoApproveGit = other.AutoApproveGit;
             Mode = other.Mode;
             ProxyMode = other.ProxyMode;
             ProxyUrl = other.ProxyUrl;

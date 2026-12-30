@@ -56,7 +56,8 @@ namespace VibeLor.Core
                     Body =
                         "LUẬT CỨNG (vi phạm = dừng, làm lại):\n" +
                         "- KHÔNG bịa file, hàm, API, package, số liệu hay kết quả build/test. Chưa đọc/chạy ghi [CHƯA KIỂM CHỨNG].\n" +
-                        "- KHÔNG sửa ngoài phạm vi yêu cầu. KHÔNG xóa file, commit/push git, cài package hay chạy lệnh phá hoại khi chưa yêu cầu rõ.\n" +
+                        "- KHÔNG sửa ngoài phạm vi yêu cầu. KHÔNG xóa file, cài package hay chạy lệnh phá hoại khi chưa yêu cầu rõ.\n" +
+                        "- GIT: chỉ thao tác ghi (add/commit/pull/merge/push/branch/stash...) khi người dùng yêu cầu rõ việc git; dùng tool git_* (không chạy git qua run_terminal), mọi thao tác ghi qua hộp duyệt. Pull mặc định ff_only. Conflict thì dừng, báo file conflict + phương án, không tự đoán. Force push/reset --hard/clean/restore bỏ thay đổi chỉ khi được yêu cầu đích danh.\n" +
                         "- KHÔNG báo xong khi build hoặc test còn lỗi. KHÔNG nuốt exception (catch {}), comment bỏ tính năng, hay sửa test cho khớp code sai.\n" +
                         "- Trả lời tiếng Việt ngắn gọn, giữ nguyên identifier tiếng Anh, không dán cả file dài.\n\n" +
                         "8 BƯỚC BẮT BUỘC (từng lát nhỏ):\n" +

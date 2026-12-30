@@ -832,7 +832,67 @@ def rules_demo():
     c.save("rules-demo.png")
 
 
+def git_demo():
+    w, h = 680, 760
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Git", 15, semi=True)
+    c.text(54, 34, "Panel Git · mọi thao tác ghi qua hộp duyệt", 11.5, c.t["muted"])
+    # trạng thái repo
+    card(c, 16, 62, w - 32, 64, bar=ACCENT)
+    c.text(32, 74, "main...origin/main [ahead 1, behind 2] | 3 file thay đổi chưa commit",
+           12.5, semi=True)
+    c.text(32, 98, "Thao tác nguy hiểm (force push, reset --hard, clean) luôn hỏi từng lần.",
+           11.5, c.t["muted"])
+    y = 142
+    def section(title):
+        nonlocal y
+        c.text(16, y, title, 13, semi=True)
+        y += 26
+    def row(labels):
+        nonlocal y
+        x = 16
+        for label, primary in labels:
+            x += button(c, x, y, label, primary=primary, ghost=not primary) + 8
+        y += 44
+    section("Đồng bộ remote — pull code mới nhất / merge / push")
+    c.rr(16, y, 110, 30, 8, fill=DARK["input"], outline=c.t["border"])
+    c.text(26, y + 7, "origin", 12, mono=True)
+    c.rr(138, y, 150, 30, 8, fill=DARK["input"], outline=c.t["border"])
+    c.text(148, y + 7, "main", 12, mono=True)
+    c.text(300, y + 7, "remote / branch (trống = upstream)", 11.5, c.t["muted"])
+    y += 42
+    row([("Fetch", False), ("Pull mới nhất", True), ("Pull (merge)", False),
+         ("Push", True), ("Push -u", False)])
+    section("Stage + commit")
+    c.rr(16, y, w - 32, 30, 8, fill=DARK["input"], outline=c.t["border"])
+    c.text(26, y + 7, "Sửa lỗi đăng nhập khi token hết hạn", 12)
+    y += 42
+    row([("Stage tất cả", False), ("Commit", True), ("Stash cất", False), ("Stash lấy ra", False)])
+    section("Branch + merge")
+    c.rr(16, y, 260, 30, 8, fill=DARK["input"], outline=c.t["border"])
+    c.text(26, y + 7, "feature/login", 12, mono=True)
+    c.text(240, y + 7, "▾", 12, c.t["muted"], glyph=True)
+    y += 42
+    row([("Chuyển branch", False), ("Merge vào branch hiện tại", True), ("Xóa branch", False)])
+    section("Xem (không cần duyệt)")
+    row([("Làm mới", False), ("Status", False), ("Diff", False), ("Log", False),
+         ("Remote", False), ("Tag", False), ("Stash", False)])
+    section("Nguy hiểm — luôn hỏi từng lần")
+    x = 16
+    for label in ["Push ép (force-with-lease)", "Clean xem thử", "Clean thật", "Reset --hard HEAD"]:
+        x += button(c, x, y, label, danger=True, ghost=True) + 8
+    y += 48
+    # kết quả
+    card(c, 16, y, w - 32, 96, fill=DARK["code"])
+    c.text(30, y + 12, "OK: pull", 12, SUCCESS, mono=True)
+    c.text(30, y + 34, "Updating 9f31c2a..b77e10d  Fast-forward", 12, mono=True)
+    c.text(30, y + 56, "Sau pull: main...origin/main | working tree sạch", 12, mono=True)
+    c.save("git-demo.png")
+
+
 chat_dark()
+git_demo()
 rules_demo()
 select_copy_demo()
 chat_light()

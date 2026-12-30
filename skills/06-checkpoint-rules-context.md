@@ -17,7 +17,8 @@ Chỉ dùng cho việc >6 bước, nhiều phiên hoặc context gần đầy. V
 ## Bẫy lỗi thường gặp
 - Ghi ý định như đã xong vào checkpoint -> chỉ ghi việc đã có bằng chứng tool.
 - Ghi API key, mật khẩu, chuỗi kết nối nội bộ vào checkpoint/báo cáo -> tuyệt đối cấm.
-- Ghi đè thay đổi chưa commit của người dùng hoặc tự ý `git checkout`/`reset`/`commit`/`push`.
+- Ghi đè thay đổi chưa commit của người dùng hoặc tự ý switch/reset/commit/push khi chưa được yêu cầu rõ việc git.
+- Chạy git qua `run_terminal` thay vì tool `git_*` (né hộp duyệt), hoặc tự giải quyết conflict bằng cách đoán nội dung.
 - Luật dự án mâu thuẫn yêu cầu hiện tại -> dừng, nêu rõ mâu thuẫn để người dùng chọn.
 
 ## Kiểm chứng

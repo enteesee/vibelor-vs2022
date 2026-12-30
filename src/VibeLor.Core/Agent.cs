@@ -55,7 +55,10 @@ namespace VibeLor.Core
                 {
                     string name = (string)t["function"]["name"];
                     if (name == "read_file" || name == "list_files" || name == "search_text" ||
-                        name == "git_status" || name == "get_diagnostics" || name == "ask_user_options")
+                        name == "git_status" || name == "git_diff" || name == "git_log" ||
+                        name == "git_branch" || name == "git_remote" || name == "git_tag" ||
+                        name == "git_stash" || name == "git_clean" ||
+                        name == "get_diagnostics" || name == "ask_user_options")
                         toolDefs.Add(t);
                 }
             }

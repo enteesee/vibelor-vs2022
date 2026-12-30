@@ -83,6 +83,7 @@
     <Compile Include="ApprovalDialog.cs" />
     <Compile Include="ChatControl.cs" />
     <Compile Include="Dpapi.cs" />
+    <Compile Include="GitWindow.cs" />
     <Compile Include="Guids.cs" />
     <Compile Include="InlineCompletion.cs" />
     <Compile Include="Package.cs" />
