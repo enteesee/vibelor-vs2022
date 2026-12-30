@@ -44,6 +44,37 @@ jobs:
           }
           Write-Host "SDK/Threading pin baseline 17.0 OK"
 
+      # Chặn tái phát lỗi "cài xong không thấy tool đâu" (dính thật VS2022 17.9.5, ≤1.2.5):
+      # 1) Thiếu VSPackage.resx MergeWithCTO -> Menus.ctmenu nằm trong _EmptyResource.resources,
+      #    shell không tìm thấy -> không menu Tools/View/chuột phải, Ctrl+Alt+I chết.
+      # 2) Mã menu shell ghi sai số (Tools 0x0088=Help, CodeWin 0x0430=item Solution Explorer)
+      #    -> shell lặng lẽ bỏ qua. Giá trị đúng từ vsshlids.h: Tools 0x0085, CodeWin 0x040D,
+      #    Other Windows 0x019F.
+      - name: Guard menu/tool window hiện được
+        shell: pwsh
+        run: |
+          $csproj = Get-Content src/VibeLor.VS2022/VibeLor.VS2022.csproj -Raw
+          foreach ($need in @('VSPackage.resx', '<MergeWithCTO>true</MergeWithCTO>', '<ManifestResourceName>VSPackage</ManifestResourceName>')) {
+            if ($csproj -notmatch [regex]::Escape($need)) {
+              throw "csproj thiếu '$need' — Menus.ctmenu sẽ không vào VSPackage.resources, cài xong không thấy menu"
+            }
+          }
+          if (-not (Test-Path src/VibeLor.VS2022/VSPackage.resx)) {
+            throw "Thiếu file src/VibeLor.VS2022/VSPackage.resx"
+          }
+          $vsct = Get-Content src/VibeLor.VS2022/VibeLor.vsct -Raw
+          foreach ($need in @(
+            'name="IDM_VS_MENU_TOOLS" value="0x0085"',
+            'name="IDM_VS_CTXT_CODEWIN" value="0x040D"',
+            'name="IDG_VS_WNDO_OTRWNDWS1" value="0x019F"',
+            'id="GroupOtherWindows"'
+          )) {
+            if ($vsct -notmatch [regex]::Escape($need)) {
+              throw "VibeLor.vsct thiếu/sai '$need' — menu/tool window sẽ không hiện (xem vsshlids.h)"
+            }
+          }
+          Write-Host "Menu/tool window guard OK"
+
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
       # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.
       # Bắt buộc MSBuild của Visual Studio, không dùng dotnet build cho bước này.
@@ -71,6 +102,27 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($vsix.FullName)
           try {
             $entries = $zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' }
+            # Ruột DLL phải có VSPackage.resources chứa Menus.ctmenu, pkgdef phải đăng ký
+            # Menus + ToolWindows — thiếu là cài xong không thấy tool đâu (lỗi ≤1.2.5).
+            foreach ($check in @(
+              @{ Entry = 'VibeLor.VS2022.dll'; Needles = @('VSPackage.resources', 'Menus.ctmenu') },
+              @{ Entry = 'VibeLor.VS2022.pkgdef'; Needles = @('Menus', 'ToolWindows') }
+            )) {
+              $entry = $zip.Entries | Where-Object { ($_.FullName -replace '\\', '/') -eq $check.Entry } | Select-Object -First 1
+              if (-not $entry) { throw "VSIX thiếu '$($check.Entry)'" }
+              $stream = $entry.Open()
+              try {
+                $ms = New-Object System.IO.MemoryStream
+                $stream.CopyTo($ms)
+                $bytes = $ms.ToArray()
+              } finally { $stream.Dispose() }
+              $text = [System.Text.Encoding]::Unicode.GetString($bytes) + [System.Text.Encoding]::ASCII.GetString($bytes)
+              foreach ($needle in $check.Needles) {
+                if (-not $text.Contains($needle)) {
+                  throw "$($check.Entry) thiếu '$needle' — menu/tool window sẽ không hiện, không release bản hỏng"
+                }
+              }
+            }
           } finally { $zip.Dispose() }
           $entries | ForEach-Object { Write-Host "  vsix: $_" }
           foreach ($required in @(

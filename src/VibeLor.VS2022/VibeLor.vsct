@@ -8,6 +8,11 @@
       <Group guid="guidCommandSet" id="GroupEditor" priority="0x0600">
         <Parent guid="guidSHLMainMenu" id="IDM_VS_CTXT_CODEWIN"/>
       </Group>
+      <!-- View > Other Windows: mục mở tool window là một command đặt vào nhóm này,
+           ProvideToolWindow một mình KHÔNG tự sinh mục trong Other Windows. -->
+      <Group guid="guidCommandSet" id="GroupOtherWindows" priority="0x0600">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1"/>
+      </Group>
     </Groups>
     <Buttons>
       <Button guid="guidCommandSet" id="ShowToolWindow" priority="0x0100" type="Button">
@@ -44,6 +49,13 @@
       </Button>
     </Buttons>
   </Commands>
+  <CommandPlacements>
+    <!-- Cùng lệnh mở tool window xuất hiện thêm ở View > Other Windows > VibeLor
+         (Parent chính của nút vẫn là Tools menu). -->
+    <CommandPlacement guid="guidCommandSet" id="ShowToolWindow" priority="0x0100">
+      <Parent guid="guidCommandSet" id="GroupOtherWindows"/>
+    </CommandPlacement>
+  </CommandPlacements>
   <KeyBindings>
     <KeyBinding guid="guidCommandSet" id="ShowToolWindow" editor="guidVSStd97" key1="I" mod1="Control Alt"/>
     <KeyBinding guid="guidCommandSet" id="InlineComplete" editor="guidVSStd97" key1="Space" mod1="Control Alt"/>
@@ -53,6 +65,7 @@
     <GuidSymbol name="guidCommandSet" value="{5a322dbd-e892-4a38-a925-5726ab1c9dba}">
       <IDSymbol name="GroupTools" value="0x1020"/>
       <IDSymbol name="GroupEditor" value="0x1021"/>
+      <IDSymbol name="GroupOtherWindows" value="0x1022"/>
       <IDSymbol name="ShowToolWindow" value="0x0100"/>
       <IDSymbol name="ExplainSelection" value="0x0101"/>
       <IDSymbol name="FixSelection" value="0x0102"/>
@@ -62,9 +75,14 @@
       <IDSymbol name="NewChat" value="0x0106"/>
       <IDSymbol name="InlineComplete" value="0x0107"/>
     </GuidSymbol>
+    <!-- Giá trị lấy từ vsshlids.h của VSSDK, KHÔNG tự đoán: sai một số là menu lặng lẽ
+         biến mất (shell bỏ qua parent không tồn tại, không báo lỗi). Bản ≤1.2.5 ghi
+         IDM_VS_MENU_TOOLS=0x0088 (thật ra là menu Help) và IDM_VS_CTXT_CODEWIN=0x0430
+         (thật ra là context menu item Solution Explorer) nên không thấy tool ở đâu cả. -->
     <GuidSymbol name="guidSHLMainMenu" value="{d309f791-d603-4a4d-8322-09d137a738ce}">
-      <IDSymbol name="IDM_VS_MENU_TOOLS" value="0x0088"/>
-      <IDSymbol name="IDM_VS_CTXT_CODEWIN" value="0x0430"/>
+      <IDSymbol name="IDM_VS_MENU_TOOLS" value="0x0085"/>
+      <IDSymbol name="IDM_VS_CTXT_CODEWIN" value="0x040D"/>
+      <IDSymbol name="IDG_VS_WNDO_OTRWNDWS1" value="0x019F"/>
     </GuidSymbol>
     <GuidSymbol name="guidVSStd97" value="{5efc7975-14bc-11cf-9b2b-00aa00573819}"/>
   </Symbols>

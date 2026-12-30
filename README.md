@@ -55,7 +55,7 @@ Agent gọi tool thật, không chỉ nói miệng:
 ### Trong editor
 - Chuột phải đoạn code đang chọn: **Giải thích / Sửa lỗi / Refactor / Viết test**.
 - **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Space`.
-- Mở trợ lý: **Tools > VibeLor** hoặc `Ctrl+Alt+I`.
+- Mở trợ lý: **View > Other Windows > VibeLor**, **Tools > VibeLor** hoặc `Ctrl+Alt+I`.
 
 ### Skill định hướng Qwen 3.8 theo mô hình Cline / Continue (ít token)
 Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh bởi skill quá dài:
@@ -75,7 +75,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 
 1. Vào **GitHub Releases** của repo này, tải `VibeLor.VS2022-x64.zip`, giải nén.
 2. Đóng Visual Studio 2022, double-click `VibeLor.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
-3. Mở lại VS2022: **Tools > VibeLor** (`Ctrl+Alt+I`).
+3. Mở lại VS2022: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+I`).
 4. Bấm **Cài đặt**, nhập Base URL + API key + model (ví dụ `qwen3.8-flash`), **Kiểm tra kết nối**, **Lưu**.
 5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"*.
 
@@ -116,7 +116,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 ### Xử lý sự cố thường gặp
 - **"VibeLorPackage did not load correctly"**: bản cũ (≤1.2.3) biên dịch với SDK 17.14 nên đòi `Microsoft.VisualStudio.Threading` 17.14.0.0 — VS2022 bản thấp hơn không có, package không load được (build cũng báo thiếu Threading 17.14). Từ 1.2.4 SDK pin baseline 17.0, chạy mọi VS2022 17.x, không cần tự cài thêm NuGet Threading. Gỡ bản cũ trong **Extensions > Manage Extensions** rồi cài bản mới; còn lỗi thì xem `%AppData%\VibeLor\VS2022\package-load.log` và `ActivityLog.xml` (mở VS bằng `devenv /log`).
 - **VSIX thiếu `Newtonsoft.Json.dll`** (CI báo "VSIX thiếu 'Newtonsoft.Json.dll'"): bản ≤1.2.4 dựa vào metadata `ForceIncludeInVSIX` mà `Microsoft.VsSDK.targets` bản cũ (BuildTools 17.1) không đọc, nên DLL bị `SuppressFromVsix` loại khỏi VSIX. Từ 1.2.5 csproj tự chèn DLL vào VSIX sau `GetVsixSourceItems`, không phụ thuộc phiên bản targets. Máy đã build bản thiếu DLL phải **Clean/Rebuild** (hoặc xóa `src\VibeLor.VS2022\bin\Release`) trước khi build lại — build tăng dần có thể giữ VSIX cũ.
-- **Không thấy menu Tools > VibeLor**: bản VSIX đóng ngoài Windows có thể thiếu menu — mở qua **View > Other Windows**, hoặc cài bản release build trên Windows.
+- **Cài xong không thấy tool đâu cả** (không có View > Other Windows > VibeLor, Tools > VibeLor, chuột phải editor, `Ctrl+Alt+I` cũng không ăn): bản ≤1.2.5 thiếu `VSPackage.resx` nên bảng lệnh `Menus.ctmenu` không vào đúng `VSPackage.resources`, đồng thời mã menu Tools/editor ghi sai số nên shell lặng lẽ bỏ qua. Từ 1.2.6 đã sửa cả hai và có mục View > Other Windows > VibeLor. Gỡ bản cũ trong **Extensions > Manage Extensions**, cài bản mới; tự build từ code thì **Clean/Rebuild** trước (build tăng dần có thể giữ DLL/VSIX cũ).
 - **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.
 - **Model trả lời mà không gọi tool**: tắt **Native tool-calling** để dùng JSON fallback, hoặc đổi model hỗ trợ tools tốt hơn.
 - **Agent chạm giới hạn bước/token**: tăng **Số bước agent tối đa** / **Max output tokens**, hoặc nhắn "tiếp tục".
@@ -189,7 +189,7 @@ Hơn 50 test lõi: chuẩn hóa URL, candidate fallback + scrub secret/redirect,
 
 ## Giới hạn thật (đọc trước khi kỳ vọng)
 
-- Chưa nghiệm thu trên máy công ty thật: gateway/Qwen nội bộ, proxy/CA nội bộ và Visual Studio 2022 Professional của bạn là bước kiểm chứng cuối. Lõi + extension đã build thật và test tự động đạt; menu VSCT chỉ biên dịch đúng trên Windows (CI/release), bản đóng VSIX ngoài Windows có thể thiếu menu Tools/chuột phải, mở tool window qua View > Other Windows.
+- Chưa nghiệm thu trên máy công ty thật: gateway/Qwen nội bộ, proxy/CA nội bộ và Visual Studio 2022 Professional của bạn là bước kiểm chứng cuối. Lõi + extension đã build thật và test tự động đạt; menu VSCT chỉ biên dịch đúng trên Windows (CI/release); mở tool window qua View > Other Windows > VibeLor, Tools > VibeLor hoặc `Ctrl+Alt+I`.
 - Ảnh giao diện trong README là ảnh minh họa dựng lại từ code UI, không phải screenshot Visual Studio thật; màu sắc thật phụ thuộc theme VS và font Segoe UI/Consolas trên máy bạn.
 - Chất lượng code do model quyết định phần lớn: Qwen 3.8 Flash yếu hơn Claude/GPT, skill + build/test tự sửa giúp giảm lỗi nhưng không biến model yếu thành model mạnh. Thay model ngon hơn chỉ đổi tên model trong Cài đặt.
 - Gợi ý inline tốn token theo mỗi lần gõ, mặc định tắt; chất lượng không bằng Copilot.

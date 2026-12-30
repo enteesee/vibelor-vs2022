@@ -97,6 +97,17 @@
       <ResourceName>Menus.ctmenu</ResourceName>
       <SubType>Designer</SubType>
     </VSCTCompile>
+    <!-- BẮT BUỘC: VSPackage.resx + MergeWithCTO + ManifestResourceName=VSPackage.
+         Bảng lệnh Menus.ctmenu được merge vào VSPackage.resources trong DLL, shell VS
+         tìm menu ở đó. Thiếu file này build tự dùng Empty.resx dự phòng
+         (_EmptyResource.resources), shell không thấy Menus.ctmenu -> cài xong không
+         thấy menu Tools/View > Other Windows/chuột phải, Ctrl+Alt+I cũng chết, dù
+         package load không lỗi (đã dính thật trên VS2022 17.9.5, bản ≤1.2.5).
+         Đừng xóa/đổi tên file này. -->
+    <EmbeddedResource Include="VSPackage.resx">
+      <MergeWithCTO>true</MergeWithCTO>
+      <ManifestResourceName>VSPackage</ManifestResourceName>
+    </EmbeddedResource>
     <!-- Skill đóng kèm VSIX tại skills\*.md cạnh DLL (Package.cs seed từ thư mục này).
          Link quyết định thư mục đích trong VSIX (VSIXSubPath suy từ thư mục của Link). -->
     <Content Include="..\..\skills\*.md">
