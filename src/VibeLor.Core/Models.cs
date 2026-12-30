@@ -9,6 +9,91 @@ namespace VibeLor.Core
     public enum ChangeKind { EditFile, CreateFile, DeleteFile, Terminal, BuildTest }
     public enum AgentMode { Chat, Agent, Plan }
 
+    /// <summary>Một luật người dùng tự thêm trong Cài đặt > Luật của tôi.
+    /// Enabled=false thì rule KHÔNG được nạp vào system prompt — AI không
+    /// thấy và không áp dụng; bật lại là áp dụng từ lượt tiếp theo.</summary>
+    public class UserRule
+    {
+        public string Id = "";
+        public string Title = "";
+        public string Content = "";
+        public bool Enabled = true;
+
+        public UserRule Clone()
+        {
+            return new UserRule { Id = Id, Title = Title, Content = Content, Enabled = Enabled };
+        }
+    }
+
+    /// <summary>Chuẩn hóa + dựng đoạn luật người dùng đã bật cho system prompt.</summary>
+    public static class UserRules
+    {
+        public const int MaxTotalChars = 8000;
+        public const int MaxRuleChars = 2000;
+
+        /// <summary>Bỏ rule rỗng, cắt khoảng trắng, cấp Id duy nhất, thiếu
+        /// tiêu đề thì lấy dòng đầu nội dung. Không sửa list gốc.</summary>
+        public static List<UserRule> Normalize(List<UserRule> rules)
+        {
+            var result = new List<UserRule>();
+            if (rules == null) return result;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rules)
+            {
+                if (r == null) continue;
+                string title = (r.Title ?? "").Trim();
+                string content = (r.Content ?? "").Trim();
+                if (title.Length == 0 && content.Length == 0) continue;
+                string id = (r.Id ?? "").Trim();
+                if (id.Length == 0 || !seen.Add(id))
+                {
+                    id = Guid.NewGuid().ToString("N").Substring(0, 12);
+                    seen.Add(id);
+                }
+                if (title.Length == 0)
+                {
+                    title = content.Split('\n')[0].Trim();
+                    if (title.Length > 48) title = title.Substring(0, 48) + "…";
+                }
+                result.Add(new UserRule { Id = id, Title = title, Content = content, Enabled = r.Enabled });
+            }
+            return result;
+        }
+
+        public static int EnabledCount(List<UserRule> rules)
+        {
+            int n = 0;
+            if (rules != null)
+                foreach (var r in rules)
+                    if (r != null && r.Enabled && !string.IsNullOrWhiteSpace(r.Content)) n++;
+            return n;
+        }
+
+        /// <summary>Chỉ rule ĐANG BẬT mới xuất hiện ở đây. Rule tắt không
+        /// để lại dấu vết nào trong prompt (kể cả tiêu đề).</summary>
+        public static string FormatEnabled(List<UserRule> rules)
+        {
+            var enabled = new List<UserRule>();
+            foreach (var r in Normalize(rules))
+                if (r.Enabled && r.Content.Length > 0) enabled.Add(r);
+            if (enabled.Count == 0) return "";
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("LUẬT NGƯỜI DÙNG ĐÃ BẬT (tuân thủ trong mọi lượt, mọi solution; " +
+                "luật dự án trong repo ở dưới gần việc hơn nên thắng khi mâu thuẫn):");
+            int budget = MaxTotalChars;
+            foreach (var r in enabled)
+            {
+                if (budget <= 0) { sb.AppendLine("…(luật người dùng đã cắt bớt cho vừa context)"); break; }
+                string body = r.Content.Length > MaxRuleChars
+                    ? r.Content.Substring(0, MaxRuleChars) + "\n…(cắt bớt)" : r.Content;
+                if (body.Length > budget) body = body.Substring(0, budget) + "\n…(cắt bớt)";
+                budget -= body.Length;
+                sb.AppendLine("- [" + r.Title + "] " + body.Replace("\n", "\n  "));
+            }
+            return sb.ToString().TrimEnd();
+        }
+    }
+
     public class AiSettings
     {
         public string BaseUrl = "";
@@ -81,6 +166,14 @@ namespace VibeLor.Core
         // không chứa key. Settings cũ thiếu field vẫn mặc định rỗng.
         public List<string> CachedModels = new List<string>();
         public string CachedModelsBaseUrl = "";
+        // Luật người dùng tự thêm (Cài đặt > Luật của tôi), bật/tắt từng rule:
+        // chỉ rule Enabled mới nạp vào system prompt mỗi lượt. Settings cũ
+        // thiếu field vẫn mặc định rỗng nhờ initializer khi deserialize.
+        public List<UserRule> Rules = new List<UserRule>();
+        // File luật dự án (AGENTS.md / .vibelor/rules...) bị tắt trong Cài đặt,
+        // theo đường dẫn tương đối workspace (vd "AGENTS.md",
+        // ".vibelor/rules/style.md"). Không có trong list = đang bật.
+        public List<string> DisabledWorkspaceRules = new List<string>();
 
         /// <summary>Bản sao độc lập (CachedModels sao chép riêng). Dùng khi sửa
         /// cài đặt trong lúc agent đang chạy: draft không đụng settings đang chạy,
@@ -89,6 +182,10 @@ namespace VibeLor.Core
         {
             var copy = (AiSettings)MemberwiseClone();
             copy.CachedModels = CachedModels != null ? new List<string>(CachedModels) : new List<string>();
+            copy.Rules = new List<UserRule>();
+            if (Rules != null) foreach (var r in Rules) if (r != null) copy.Rules.Add(r.Clone());
+            copy.DisabledWorkspaceRules = DisabledWorkspaceRules != null
+                ? new List<string>(DisabledWorkspaceRules) : new List<string>();
             return copy;
         }
 
@@ -127,6 +224,10 @@ namespace VibeLor.Core
             NativeToolCalling = other.NativeToolCalling;
             CachedModels = other.CachedModels != null ? new List<string>(other.CachedModels) : new List<string>();
             CachedModelsBaseUrl = other.CachedModelsBaseUrl;
+            Rules = new List<UserRule>();
+            if (other.Rules != null) foreach (var r in other.Rules) if (r != null) Rules.Add(r.Clone());
+            DisabledWorkspaceRules = other.DisabledWorkspaceRules != null
+                ? new List<string>(other.DisabledWorkspaceRules) : new List<string>();
         }
     }
 

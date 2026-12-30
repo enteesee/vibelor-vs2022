@@ -182,6 +182,20 @@ jobs:
           if ($theme -notmatch 'IsReadOnly = true' -or $theme -notmatch 'SelectionCopyMenu\(RichTextBox') {
             throw "Theme.cs mất SelectableText chỉ đọc / SelectionCopyMenu"
           }
+          # Luật của tôi: thêm rule + bật/tắt từng rule, chỉ rule bật mới
+          # vào system prompt; file luật dự án tắt từng file được
+          # (user chốt 30/12/2026). Mất các móc này là rule thành trang trí.
+          $settingsUi = Get-Content src/VibeLor.VS2022/SettingsWindow.cs -Raw
+          foreach ($need in @('BuildRulesSection(', 'AddRuleRow(', 'CollectRules()', 'CollectDisabledWorkspaceRules()')) {
+            if ($settingsUi -notmatch [regex]::Escape($need)) {
+              throw "SettingsWindow.cs mất quản lý rule '$need' (thêm/bật/tắt từng rule)"
+            }
+          }
+          $skills = Get-Content src/VibeLor.Core/Skills.cs -Raw
+          if ($skills -notmatch 'UserRules\.FormatEnabled\(s\.Rules\)' -or
+              $skills -notmatch 's\.DisabledWorkspaceRules') {
+            throw "PromptBuilder không nạp rule đang bật / không tôn trọng file luật đã tắt"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x

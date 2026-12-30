@@ -519,9 +519,16 @@ namespace VibeLor.Core
                     sb.AppendLine("Đoạn đang chọn:\n```\n" + ToolExecutor.Truncate(host.SelectedText, 4000) + "\n```");
             }
 
+            // Luật người dùng tự thêm: chỉ rule ĐANG BẬT mới vào prompt.
+            // System prompt dựng lại mỗi lượt nên bật/tắt rule là áp dụng
+            // ngay lượt tiếp theo, không cần chat mới.
+            string userRules = UserRules.FormatEnabled(s.Rules);
+            if (userRules.Length > 0) { sb.AppendLine(); sb.AppendLine(userRules); }
+
             if (host != null)
             {
-                string rules = WorkspaceRules.Load(host.WorkspaceRoot, host.ActiveFilePath);
+                string rules = WorkspaceRules.Load(host.WorkspaceRoot, host.ActiveFilePath,
+                    s.DisabledWorkspaceRules);
                 if (rules.Length > 0) { sb.AppendLine(); sb.AppendLine(rules); }
             }
 

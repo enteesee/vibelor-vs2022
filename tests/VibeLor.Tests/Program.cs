@@ -341,6 +341,66 @@ class Program
             string sysPrompt = PromptBuilder.SystemPrompt(new AiSettings(), host, "làm tính năng");
             Check("rules-in-system-prompt", sysPrompt.Contains("LUẬT-ROOT"));
 
+            // ---- Luật của tôi: thêm rule, bật/tắt từng rule ----
+            var ruleSettings = new AiSettings
+            {
+                Rules = new System.Collections.Generic.List<UserRule>
+                {
+                    new UserRule { Title = "Chú thích", Content = "LUẬT-BẬT: luôn viết chú thích tiếng Việt.", Enabled = true },
+                    new UserRule { Title = "Cấm đổi tên", Content = "LUẬT-TẮT: không đổi tên biến public.", Enabled = false },
+                    new UserRule { Title = "", Content = "", Enabled = true }
+                }
+            };
+            string sysRules = PromptBuilder.SystemPrompt(ruleSettings, host, "làm tính năng");
+            Check("user-rule-on-applied", sysRules.Contains("LUẬT-BẬT") && sysRules.Contains("[Chú thích]"), sysRules);
+            Check("user-rule-off-absent", !sysRules.Contains("LUẬT-TẮT") && !sysRules.Contains("Cấm đổi tên"));
+            Check("user-rule-enabled-count", UserRules.EnabledCount(ruleSettings.Rules) == 1);
+            // Bật lại rule đã tắt là lượt sau áp dụng ngay (prompt dựng lại mỗi lượt)
+            ruleSettings.Rules[1].Enabled = true;
+            Check("user-rule-reenabled", PromptBuilder.SystemPrompt(ruleSettings, host, "làm tính năng")
+                .Contains("LUẬT-TẮT"));
+            // Normalize: bỏ rỗng, cấp Id duy nhất, thiếu tiêu đề lấy dòng đầu
+            var normalized = UserRules.Normalize(new System.Collections.Generic.List<UserRule>
+            {
+                new UserRule { Id = "x", Content = "Dòng đầu làm tiêu đề\ndòng hai", Enabled = true },
+                new UserRule { Id = "x", Title = "Trùng id", Content = "nội dung", Enabled = true },
+                null,
+                new UserRule { Title = "  ", Content = "  ", Enabled = true }
+            });
+            Check("user-rule-normalize", normalized.Count == 2 &&
+                normalized[0].Title == "Dòng đầu làm tiêu đề" &&
+                normalized[0].Id != normalized[1].Id);
+            // Tắt từng file luật dự án: AGENTS.md tắt thì mất, style.md vẫn nạp
+            var discovered = WorkspaceRules.Discover(root, Path.Combine(root, "src", "Hello.cs"));
+            Check("workspace-rules-discover", discovered.Exists(f => f.Key == "AGENTS.md") &&
+                discovered.Exists(f => f.Key == ".vibelor/rules/style.md"));
+            string rulesOff = WorkspaceRules.Load(root, Path.Combine(root, "src", "Hello.cs"),
+                new System.Collections.Generic.List<string> { "AGENTS.md" });
+            Check("workspace-rule-file-off", !rulesOff.Contains("LUẬT-ROOT") && rulesOff.Contains("LUẬT-STYLE"), rulesOff);
+            var offSettings = new AiSettings
+            {
+                DisabledWorkspaceRules = new System.Collections.Generic.List<string> { ".vibelor/rules/style.md" }
+            };
+            string sysOff = PromptBuilder.SystemPrompt(offSettings, host, "làm tính năng");
+            Check("workspace-rule-off-in-prompt", sysOff.Contains("LUẬT-ROOT") && !sysOff.Contains("LUẬT-STYLE"));
+            // Lưu/đọc lại rule + trạng thái tắt file luật; Clone tách độc lập
+            storage.SaveSettings(ruleSettings);
+            var loadedRules = storage.LoadSettings();
+            Check("user-rule-roundtrip", loadedRules.Rules.Count == 2 &&
+                loadedRules.Rules[0].Enabled && loadedRules.Rules[1].Enabled &&
+                loadedRules.Rules[0].Content.Contains("LUẬT-BẬT"));
+            storage.SaveSettings(offSettings);
+            Check("workspace-rule-off-roundtrip", storage.LoadSettings().DisabledWorkspaceRules
+                .Contains(".vibelor/rules/style.md"));
+            var cloned = ruleSettings.Clone();
+            cloned.Rules[0].Enabled = false;
+            cloned.DisabledWorkspaceRules.Add("AGENTS.md");
+            Check("user-rule-clone-independent", ruleSettings.Rules[0].Enabled &&
+                ruleSettings.DisabledWorkspaceRules.Count == 0);
+            var copied = new AiSettings();
+            copied.CopyFrom(ruleSettings);
+            Check("user-rule-copyfrom", copied.Rules.Count == 3 && copied.Rules[0].Title == "Chú thích");
+
             // ---- @folder context ----
             Directory.CreateDirectory(Path.Combine(root, "mod", "bin"));
             File.WriteAllText(Path.Combine(root, "mod", "A.cs"), "class A { /* noi-dung-A */ }");

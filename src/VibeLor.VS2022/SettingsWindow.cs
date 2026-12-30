@@ -48,12 +48,38 @@ namespace VibeLor.VS2022
         private TextBlock _presetHint;
         private bool _syncingPreset;
         private Button[] _approvalPills;
+        // Luật của tôi: thêm/sửa/xóa rule, tick bật/tắt từng rule; file luật
+        // dự án của workspace đang mở cũng tick bật/tắt từng file.
+        private readonly string _workspaceRoot;
+        private readonly string _activeFilePath;
+        private StackPanel _ruleList;
+        private TextBlock _ruleCount, _ruleEmpty;
+        private readonly List<RuleRow> _ruleRows = new List<RuleRow>();
+        private readonly List<WorkspaceRuleRow> _workspaceRuleRows = new List<WorkspaceRuleRow>();
 
-        public SettingsWindow(AiSettings settings, Storage storage, bool deferLiveApply = false)
+        private class RuleRow
+        {
+            public string Id;
+            public Border Root;
+            public CheckBox Enabled;
+            public TextBox Title;
+            public TextBox Content;
+        }
+
+        private class WorkspaceRuleRow
+        {
+            public string Key;
+            public CheckBox Enabled;
+        }
+
+        public SettingsWindow(AiSettings settings, Storage storage, bool deferLiveApply = false,
+            string workspaceRoot = "", string activeFilePath = "")
         {
             _s = settings;
             _storage = storage;
             _deferLiveApply = deferLiveApply;
+            _workspaceRoot = workspaceRoot ?? "";
+            _activeFilePath = activeFilePath ?? "";
             _testedResolvedBaseUrl = settings.ResolvedBaseUrl ?? "";
             Title = "VibeLor — Cài đặt";
             var work = SystemParameters.WorkArea;
@@ -314,7 +340,10 @@ namespace VibeLor.VS2022
                 _s.ShowOnStartup);
             rights.Children.Add(_showOnStartup);
 
-            // ----- Thẻ 3: Mạng / riêng tư -----
+            // ----- Thẻ 3: Luật của tôi (rule bật/tắt từng cái) -----
+            BuildRulesSection(panel);
+
+            // ----- Thẻ 4: Mạng / riêng tư -----
             var net = Section(panel, "Mạng / riêng tư", "Không telemetry, không analytics, không gửi dữ liệu đi nơi khác.");
             net.Children.Add(Label("Proxy"));
             _proxyMode = Theme.Combo(new[] { "system", "manual", "off" },
@@ -353,6 +382,204 @@ namespace VibeLor.VS2022
             net.Children.Add(resetBtn);
 
             Content = root;
+        }
+
+        /// <summary>Luật của tôi: thêm/sửa/xóa rule, tick bật/tắt TỪNG rule.
+        /// Chỉ rule đang bật mới nạp vào system prompt mỗi lượt (AI áp dụng);
+        /// rule tắt AI không thấy. File luật dự án (AGENTS.md/.vibelor/rules)
+        /// của workspace đang mở cũng tick bật/tắt từng file ở dưới.</summary>
+        private void BuildRulesSection(StackPanel panel)
+        {
+            var section = Section(panel, "Luật của tôi (Rules)",
+                "Rule đang BẬT được nạp vào mỗi lượt để AI áp dụng (mọi solution). Tắt rule nào thì AI không thấy rule đó. " +
+                "Đang chạy mà lưu thì áp dụng từ lượt tiếp theo.");
+            _ruleCount = Theme.Text("", 12, true);
+            _ruleCount.Foreground = Theme.Accent;
+            section.Children.Add(_ruleCount);
+            _ruleEmpty = Theme.Text(
+                "Chưa có rule nào. Bấm + Thêm rule, ví dụ: \"Luôn viết chú thích tiếng Việt\" hoặc \"Không đổi tên biến public\".",
+                12, false, true);
+            _ruleEmpty.Margin = new Thickness(0, 6, 0, 2);
+            section.Children.Add(_ruleEmpty);
+            _ruleList = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            section.Children.Add(_ruleList);
+            foreach (var rule in UserRules.Normalize(_s.Rules))
+                AddRuleRow(rule, false);
+
+            var buttons = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var addBtn = Theme.Button("+ Thêm rule", true);
+            addBtn.ToolTip = "Thêm một rule mới (mặc định bật)";
+            addBtn.Click += (s2, e2) =>
+            {
+                var row = AddRuleRow(new UserRule { Enabled = true }, true);
+                row.Title.Focus();
+            };
+            buttons.Children.Add(addBtn);
+            var allOn = Theme.GhostButton("Bật tất cả");
+            allOn.Click += (s2, e2) => { foreach (var r in _ruleRows) r.Enabled.IsChecked = true; RefreshRuleCount(); };
+            buttons.Children.Add(allOn);
+            var allOff = Theme.GhostButton("Tắt tất cả");
+            allOff.Click += (s2, e2) => { foreach (var r in _ruleRows) r.Enabled.IsChecked = false; RefreshRuleCount(); };
+            buttons.Children.Add(allOff);
+            section.Children.Add(buttons);
+
+            // File luật dự án của workspace đang mở: tick = bật (nạp), bỏ tick = tắt.
+            section.Children.Add(Label("File luật dự án trong workspace (AGENTS.md / .vibelor/rules)"));
+            var files = WorkspaceRules.Discover(_workspaceRoot, _activeFilePath);
+            if (files.Count == 0)
+            {
+                var none = Theme.Text(string.IsNullOrEmpty(_workspaceRoot)
+                    ? "Chưa mở solution nên chưa liệt kê được file luật dự án."
+                    : "Workspace này chưa có AGENTS.md hay .vibelor/rules — tạo file đó trong repo là tự nạp, quay lại đây để bật/tắt.",
+                    12, false, true);
+                section.Children.Add(none);
+            }
+            else
+            {
+                var disabled = new HashSet<string>(
+                    _s.DisabledWorkspaceRules ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
+                foreach (var file in files)
+                {
+                    var cb = Theme.Check(file.Key, !disabled.Contains(file.Key));
+                    cb.Margin = new Thickness(0, 2, 0, 2);
+                    cb.ToolTip = file.Path + " — bỏ tick là AI không nạp file luật này";
+                    var label = cb.Content as TextBlock;
+                    if (label != null) label.FontFamily = Theme.CodeFont;
+                    section.Children.Add(cb);
+                    _workspaceRuleRows.Add(new WorkspaceRuleRow { Key = file.Key, Enabled = cb });
+                }
+                var hint = Theme.Text("Luật dự án gần file đang mở thắng khi mâu thuẫn với luật của tôi ở trên.",
+                    11.5, false, true);
+                hint.Margin = new Thickness(0, 6, 0, 0);
+                section.Children.Add(hint);
+            }
+            RefreshRuleCount();
+        }
+
+        private RuleRow AddRuleRow(UserRule rule, bool focusNew)
+        {
+            var row = new RuleRow { Id = rule.Id ?? "" };
+            var border = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Background = Theme.SurfaceAltBrush,
+                BorderBrush = Theme.BorderSoftBrush,
+                Padding = new Thickness(10, 8, 10, 10),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            row.Root = border;
+            var stack = new StackPanel();
+
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.Enabled = Theme.Check("Bật", rule.Enabled);
+            row.Enabled.Margin = new Thickness(0, 0, 10, 0);
+            row.Enabled.VerticalAlignment = VerticalAlignment.Center;
+            row.Enabled.ToolTip = "Bật: AI áp dụng rule này mỗi lượt. Tắt: AI không thấy rule này.";
+            Grid.SetColumn(row.Enabled, 0);
+            head.Children.Add(row.Enabled);
+            row.Title = Theme.Input();
+            row.Title.Text = rule.Title ?? "";
+            row.Title.Background = Theme.SurfaceBrush;
+            row.Title.ToolTip = "Tên rule ngắn gọn, ví dụ: Chú thích tiếng Việt";
+            Grid.SetColumn(row.Title, 1);
+            head.Children.Add(row.Title);
+            var deleteBtn = Theme.SmallIconButton(Theme.CloseIcon(), "Xóa rule này");
+            deleteBtn.Margin = new Thickness(6, 0, 0, 0);
+            deleteBtn.VerticalAlignment = VerticalAlignment.Center;
+            deleteBtn.Click += (s2, e2) =>
+            {
+                _ruleRows.Remove(row);
+                _ruleList.Children.Remove(row.Root);
+                RefreshRuleCount();
+            };
+            Grid.SetColumn(deleteBtn, 2);
+            head.Children.Add(deleteBtn);
+            stack.Children.Add(head);
+
+            row.Content = Theme.Input(true);
+            row.Content.Text = rule.Content ?? "";
+            row.Content.Background = Theme.SurfaceBrush;
+            row.Content.MinHeight = 52;
+            row.Content.MaxHeight = 130;
+            row.Content.Margin = new Thickness(0, 7, 0, 0);
+            row.Content.ToolTip = "Nội dung rule AI phải tuân thủ, viết mệnh lệnh cụ thể. " +
+                "Nạp tối đa " + UserRules.MaxRuleChars + " ký tự/rule cho vừa context.";
+            stack.Children.Add(row.Content);
+
+            row.Enabled.Checked += (s2, e2) => RefreshRuleCount();
+            row.Enabled.Unchecked += (s2, e2) => RefreshRuleCount();
+            border.Child = stack;
+            _ruleRows.Add(row);
+            _ruleList.Children.Add(border);
+            RefreshRuleCount();
+            return row;
+        }
+
+        private void RefreshRuleCount()
+        {
+            int on = 0;
+            foreach (var r in _ruleRows)
+            {
+                bool enabled = r.Enabled.IsChecked == true;
+                if (enabled) on++;
+                // Rule tắt mờ đi để nhìn phát biết AI không áp dụng rule đó.
+                r.Title.Opacity = enabled ? 1 : 0.55;
+                r.Content.Opacity = enabled ? 1 : 0.55;
+            }
+            if (_ruleCount != null)
+                _ruleCount.Text = _ruleRows.Count == 0
+                    ? "Đang bật: 0 rule"
+                    : "Đang bật: " + on + "/" + _ruleRows.Count + " rule — AI áp dụng các rule đang bật";
+            if (_ruleEmpty != null)
+                _ruleEmpty.Visibility = _ruleRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private List<UserRule> CollectRules()
+        {
+            var list = new List<UserRule>();
+            foreach (var r in _ruleRows)
+                list.Add(new UserRule
+                {
+                    Id = r.Id,
+                    Title = r.Title.Text,
+                    Content = r.Content.Text,
+                    Enabled = r.Enabled.IsChecked == true
+                });
+            return UserRules.Normalize(list);
+        }
+
+        private List<string> CollectDisabledWorkspaceRules()
+        {
+            // Giữ trạng thái tắt của workspace khác, chỉ cập nhật file của
+            // workspace đang mở theo tick hiện tại.
+            var result = new List<string>(_s.DisabledWorkspaceRules ?? new List<string>());
+            foreach (var row in _workspaceRuleRows)
+            {
+                result.RemoveAll(k => string.Equals(k, row.Key, StringComparison.OrdinalIgnoreCase));
+                if (row.Enabled.IsChecked != true) result.Add(row.Key);
+            }
+            return result;
+        }
+
+        private bool ValidateRules(out string error)
+        {
+            error = null;
+            foreach (var r in _ruleRows)
+            {
+                string title = (r.Title.Text ?? "").Trim();
+                string content = (r.Content.Text ?? "").Trim();
+                if (title.Length > 0 && content.Length == 0)
+                {
+                    error = "Lỗi: rule \"" + title + "\" chưa có nội dung — viết nội dung rule hoặc xóa rule đó.";
+                    r.Content.Focus();
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static StackPanel Section(StackPanel parent, string title, string description)
@@ -644,7 +871,9 @@ namespace VibeLor.VS2022
                 SkillsFolder = _skillsFolder.Text.Trim(),
                 Language = _s.Language,
                 CachedModels = new List<string>(_allModels),
-                CachedModelsBaseUrl = _loadedForBaseUrl
+                CachedModelsBaseUrl = _loadedForBaseUrl,
+                Rules = CollectRules(),
+                DisabledWorkspaceRules = CollectDisabledWorkspaceRules()
             };
 
             int n;
@@ -693,6 +922,8 @@ namespace VibeLor.VS2022
             _s.SkillsFolder = draft.SkillsFolder;
             _s.CachedModels = draft.CachedModels;
             _s.CachedModelsBaseUrl = draft.CachedModelsBaseUrl;
+            _s.Rules = draft.Rules;
+            _s.DisabledWorkspaceRules = draft.DisabledWorkspaceRules;
             // Mode/Language/InlineDebounceMs/TerminalTimeoutSeconds draft đã mang
             // từ settings hiện tại nên không cần copy lại ở đây.
         }
@@ -730,6 +961,11 @@ namespace VibeLor.VS2022
         private void OnSaveClick(object sender, RoutedEventArgs e)
         {
             string err;
+            if (!ValidateRules(out err))
+            {
+                SetStatus(err, true);
+                return;
+            }
             if (!ValidateInputs(out err))
             {
                 SetStatus(err, true);

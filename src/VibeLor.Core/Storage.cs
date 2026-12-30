@@ -89,6 +89,13 @@ namespace VibeLor.Core
                 if (!Enum.IsDefined(typeof(ApprovalMode), s.Approval)) s.ApplyApprovalPreset(ApprovalMode.Ask);
                 if (!Enum.IsDefined(typeof(AgentMode), s.Mode)) s.Mode = AgentMode.Agent;
                 if (string.IsNullOrWhiteSpace(s.SkillsFolder)) s.SkillsFolder = DefaultSkillsFolder;
+                // Rule người dùng: settings cũ thiếu field / JSON sửa tay có
+                // null, trùng Id, rule rỗng đều chuẩn hóa về list sạch.
+                s.Rules = UserRules.Normalize(s.Rules);
+                if (s.DisabledWorkspaceRules == null)
+                    s.DisabledWorkspaceRules = new System.Collections.Generic.List<string>();
+                if (s.CachedModels == null)
+                    s.CachedModels = new System.Collections.Generic.List<string>();
                 return s;
             }
             catch (Exception ex)

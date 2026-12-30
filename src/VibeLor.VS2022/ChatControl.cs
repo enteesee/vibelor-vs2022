@@ -1062,7 +1062,13 @@ namespace VibeLor.VS2022
             // thoải mái, nhưng áp dụng từ lượt tiếp theo — lượt đang chạy giữ
             // nguyên model/gateway/quyền duyệt cũ, không nhảy cấu hình giữa chừng.
             bool running = _cts != null;
-            var dlg = new SettingsWindow(_settings, _storage, running);
+            string workspaceRoot = "", activeFile = "";
+            try
+            {
+                if (_host != null) { workspaceRoot = _host.WorkspaceRoot; activeFile = _host.ActiveFilePath; }
+            }
+            catch { /* chưa mở solution: mục file luật dự án tự ghi rõ */ }
+            var dlg = new SettingsWindow(_settings, _storage, running, workspaceRoot, activeFile);
             var owner = Window.GetWindow(this);
             if (owner != null)
             {
@@ -1074,10 +1080,14 @@ namespace VibeLor.VS2022
             if (running)
             {
                 _pendingSettings = dlg.SavedDraft;
-                AddSystemCard("Đã lưu cài đặt — áp dụng từ lượt tiếp theo, lượt đang chạy giữ nguyên cấu hình cũ.");
+                AddSystemCard("Đã lưu cài đặt — áp dụng từ lượt tiếp theo (rule đang bật: " +
+                    UserRules.EnabledCount(dlg.SavedDraft.Rules) + "), lượt đang chạy giữ nguyên cấu hình cũ.");
                 return;
             }
             RecreateAgentPreservingHistory();
+            AddSystemCard("Đã lưu cài đặt. Rule đang bật: " + UserRules.EnabledCount(_settings.Rules) +
+                "/" + (_settings.Rules != null ? _settings.Rules.Count : 0) +
+                " — AI áp dụng các rule đang bật từ lượt tiếp theo.");
             SyncApprovalCombo();
             RefreshModelCaption();
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl))

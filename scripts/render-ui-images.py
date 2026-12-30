@@ -767,7 +767,73 @@ def select_copy_demo():
     c.save("select-copy-demo.png")
 
 
+# ---------------- Demo Luật của tôi: thêm rule + bật/tắt từng rule ----------------
+def rules_demo():
+    w, h = 620, 700
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Luật của tôi (Rules)", 15, semi=True)
+    c.text(54, 34, "Cài đặt > Luật của tôi · chỉ rule đang bật AI mới áp dụng",
+           11.5, c.t["muted"])
+    card(c, 16, 62, w - 32, 486)
+    x = 30
+    c.text(x, 76, "Luật của tôi (Rules)", 13.5, semi=True)
+    c.wrap(x, 98, "Rule đang BẬT được nạp vào mỗi lượt để AI áp dụng (mọi solution). "
+                  "Tắt rule nào thì AI không thấy rule đó.", w - 60, 11.5, c.t["muted"])
+    c.text(x, 140, "Đang bật: 2/3 rule — AI áp dụng các rule đang bật", 12, ACCENT, semi=True)
+    rules = [
+        ("Chú thích tiếng Việt", "Luôn viết chú thích (comment) bằng tiếng Việt, giải thích ý định.", True),
+        ("Không đổi tên public", "Không đổi tên biến/hàm public nếu chưa hỏi tôi.", True),
+        ("Ưu tiên EPPlus", "Xuất Excel thì dùng EPPlus thay ReportExporter.", False),
+    ]
+    y = 166
+    for title, content, on in rules:
+        alpha = 1.0 if on else 0.55
+        card(c, x, y, w - 60, 76, fill=DARK["input"], radius=10)
+        # tick Bật
+        c.rr(x + 10, y + 12, 15, 15, 3, fill=ACCENT if on else DARK["bg"],
+             outline=ACCENT if on else c.t["border"])
+        if on:
+            c.text(x + 13, y + 11, "✓", 11, WHITE, glyph=True)
+        c.text(x + 30, y + 11, "Bật", 12, blend(c.t["text"], DARK["input"], alpha))
+        # ô tiêu đề
+        c.rr(x + 66, y + 8, w - 60 - 66 - 42, 28, 8, fill=DARK["card"], outline=c.t["border"])
+        c.text(x + 74, y + 14, title, 12.5, blend(c.t["text"], DARK["card"], alpha))
+        c.text(x + w - 60 - 28, y + 12, "×", 15, c.t["muted"], glyph=True)
+        # ô nội dung
+        c.rr(x + 10, y + 42, w - 80, 26, 8, fill=DARK["card"], outline=c.t["border"])
+        shown = content
+        while shown and c.tw(shown, 12) > w - 100:
+            shown = shown[:-1]
+        if shown != content:
+            shown = shown.rstrip() + "…"
+        c.text(x + 18, y + 48, shown, 12, blend(c.t["text"], DARK["card"], alpha))
+        y += 86
+    bx = x
+    bx += button(c, bx, y + 2, "+ Thêm rule", primary=True) + 8
+    bx += button(c, bx, y + 2, "Bật tất cả", ghost=True) + 4
+    button(c, bx, y + 2, "Tắt tất cả", ghost=True)
+    y += 44
+    c.text(x, y, "File luật dự án trong workspace (AGENTS.md / .vibelor/rules)",
+           12, semi=True)
+    y += 24
+    for label, on in [("AGENTS.md", True), (".vibelor/rules/style.md", False)]:
+        c.rr(x, y + 2, 14, 14, 3, fill=ACCENT if on else DARK["bg"],
+             outline=ACCENT if on else c.t["border"])
+        if on:
+            c.text(x + 3, y + 1, "✓", 11, WHITE, glyph=True)
+        c.text(x + 20, y, label, 12, blend(c.t["text"], DARK["card"], 1.0 if on else 0.55),
+               mono=True)
+        y += 24
+    c.text(16, 566, "Bật/tắt áp dụng từ lượt tiếp theo, không cần chat mới;",
+           12, c.t["muted"])
+    c.text(16, 586, "đang chạy mà lưu thì lượt hiện tại giữ nguyên, lượt sau mới ăn rule mới.",
+           12, c.t["muted"])
+    c.save("rules-demo.png")
+
+
 chat_dark()
+rules_demo()
 select_copy_demo()
 chat_light()
 action_demo()
