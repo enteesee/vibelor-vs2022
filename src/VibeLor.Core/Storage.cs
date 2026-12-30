@@ -96,6 +96,19 @@ namespace VibeLor.Core
                     s.DisabledWorkspaceRules = new System.Collections.Generic.List<string>();
                 if (s.CachedModels == null)
                     s.CachedModels = new System.Collections.Generic.List<string>();
+                s.CachedModels.RemoveAll(m => string.IsNullOrWhiteSpace(m));
+                s.DisabledWorkspaceRules.RemoveAll(m => string.IsNullOrWhiteSpace(m));
+                // Chuẩn hóa số từ settings sửa tay/bản cũ: ContextWindow=0 làm
+                // TrimHistory xóa sạch lịch sử, MaxAgentSteps=0 chết ngay.
+                if (s.ContextWindow < 8000) s.ContextWindow = 250000;
+                if (s.MaxOutputTokens < 256 || s.MaxOutputTokens > 65536) s.MaxOutputTokens = 16384;
+                if (s.MaxAgentSteps < 1 || s.MaxAgentSteps > 200) s.MaxAgentSteps = 40;
+                if (s.Temperature < 0 || s.Temperature > 2 || double.IsNaN(s.Temperature)) s.Temperature = 0.2;
+                if (s.FirstByteTimeoutSeconds < 15 || s.FirstByteTimeoutSeconds > 1800) s.FirstByteTimeoutSeconds = 120;
+                if (s.StreamIdleTimeoutSeconds < 15 || s.StreamIdleTimeoutSeconds > 1800) s.StreamIdleTimeoutSeconds = 120;
+                if (s.TerminalTimeoutSeconds < 10 || s.TerminalTimeoutSeconds > 3600) s.TerminalTimeoutSeconds = 180;
+                if (s.InlineDebounceMs < 100 || s.InlineDebounceMs > 10000) s.InlineDebounceMs = 900;
+                if (s.Approval != ApprovalMode.Custom) s.ApplyApprovalPreset(s.Approval);
                 return s;
             }
             catch (Exception ex)
@@ -104,7 +117,9 @@ namespace VibeLor.Core
                 try
                 {
                     string backup = path + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
-                    if (!File.Exists(backup)) File.Copy(path, backup);
+                    // Move (không copy): lần Save sau ghi settings mới vào file
+                    // chính, bản gốc còn cứu được nằm ở .corrupt-* không bị đè.
+                    if (!File.Exists(backup)) File.Move(path, backup);
                     File.AppendAllText(Path.Combine(AppDir, "settings-load.log"),
                         DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + ex.Message + " (backup: " + backup + ")" + Environment.NewLine);
                 }
@@ -156,7 +171,11 @@ namespace VibeLor.Core
             string path = Path.Combine(AppDir, "sessions", id + ".json");
             if (!File.Exists(path)) return new List<ChatMessage>();
             var o = JObject.Parse(File.ReadAllText(path));
-            return o["messages"].ToObject<List<ChatMessage>>() ?? new List<ChatMessage>();
+            var arr = o["messages"] as JArray;
+            if (arr == null) return new List<ChatMessage>();
+            var msgs = arr.ToObject<List<ChatMessage>>() ?? new List<ChatMessage>();
+            msgs.RemoveAll(m => m == null || string.IsNullOrEmpty(m.Role));
+            return msgs;
         }
 
         public List<SessionInfo> ListSessions()

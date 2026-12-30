@@ -113,6 +113,8 @@ namespace VibeLor.Core
                 List<ToolCall> calls = null;
                 string finish = null;
                 BeginUsageRequest();
+                try
+                {
                 await _api.StreamChatAsync(History, _s.NativeToolCalling ? toolDefs : null,
                     _s.MaxOutputTokens, chunk =>
                     {
@@ -144,6 +146,16 @@ namespace VibeLor.Core
                         }
                         if (chunk.FinishReason != null) finish = chunk.FinishReason;
                     }, ct).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Hủy/lỗi giữa stream: phần đã nhận vào History (model thấy
+                    // khi user nhắn tiếp tục), không để tin user mồ côi nhân đôi.
+                    if (text.Length > 0)
+                        History.Add(new ChatMessage("assistant",
+                            text.ToString() + "\n[Câu trả lời bị cắt giữa chừng]"));
+                    throw;
+                }
 
                 // Fallback JSON tool-call cho model/gateway không hỗ trợ native tools
                 if ((calls == null || calls.Count == 0) && toolDefs != null)
@@ -155,10 +167,16 @@ namespace VibeLor.Core
                 var assistant = new ChatMessage("assistant", text.Length > 0 ? text.ToString() : null);
                 if (calls != null && calls.Count > 0)
                 {
+                    var seenIds = new System.Collections.Generic.HashSet<string>();
                     int i = 0;
                     foreach (var c in calls)
                     {
-                        if (string.IsNullOrEmpty(c.Id)) c.Id = "call_" + step + "_" + (i++);
+                        // Gateway yếu hay cấp Id trùng (call_0 lặp): cấp Id mới
+                        // cho call trùng/rỗng, tránh provider 400 duplicate id.
+                        if (string.IsNullOrEmpty(c.Id) || !seenIds.Add(c.Id))
+                        {
+                            do { c.Id = "call_" + step + "_" + (i++); } while (!seenIds.Add(c.Id));
+                        }
                         if (string.IsNullOrWhiteSpace(c.ArgumentsJson)) c.ArgumentsJson = "{}";
                     }
                     assistant.ToolCalls = calls;
@@ -431,7 +449,8 @@ namespace VibeLor.Core
             {
                 new ChatMessage("system", "Bạn là engine hoàn thành code " + language +
                     ". Chỉ trả đoạn code chèn vào vị trí con trỏ, không markdown, không giải thích, tối đa ~12 dòng."),
-                new ChatMessage("user", "Code trước con trỏ:\n" + ToolExecutor.Truncate(prefix, 6000) +
+                new ChatMessage("user", "Code trước con trỏ:\n" +
+                    (prefix != null && prefix.Length > 6000 ? prefix.Substring(prefix.Length - 6000) : prefix) +
                     "\n<CURSOR>\nCode sau con trỏ:\n" + ToolExecutor.Truncate(suffix, 2000))
             };
             var sb = new StringBuilder();

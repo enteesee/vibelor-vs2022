@@ -43,6 +43,10 @@ namespace VibeLor.Core
         private GitResult RunGitRaw(int timeoutSeconds, params string[] args)
         {
             var parts = new List<string>();
+            // Repo lạ có thể cấu hình core.fsmonitor/diff.external chạy code
+            // ngay cả ở git status/diff (Plan chỉ đọc): tắt cả hai.
+            parts.Add("-c"); parts.Add("core.fsmonitor=false");
+            parts.Add("-c"); parts.Add("diff.external=");
             foreach (var a in args) parts.Add(QuoteArg(a));
             string raw = RunProcess("git", string.Join(" ", parts.ToArray()), Root, timeoutSeconds,
                 new Dictionary<string, string>
@@ -269,7 +273,7 @@ namespace VibeLor.Core
         private string GitDiff(JObject args)
         {
             EnsureRepo();
-            var list = new List<string> { "diff" };
+            var list = new List<string> { "diff", "--no-ext-diff", "--no-textconv" };
             if (ArgBool(args, "staged")) list.Add("--cached");
             string rev = ArgStr(args, "ref");
             if (rev.Length > 0) list.Add(ValidateRev(rev, "ref"));
@@ -365,13 +369,13 @@ namespace VibeLor.Core
             if (action == "add")
             {
                 string url = ValidateRemoteUrl(ArgStr(args, "url"));
-                RequireGitApproval("git_remote", "Thêm remote '" + name + "' -> " + url, false);
+                RequireGitApproval("git_remote", "Thêm remote '" + name + "' -> " + url + " (đích push/pull mới — luôn hỏi)", true);
                 return GitOk("thêm remote " + name, 60, "remote", "add", name, url);
             }
             if (action == "set_url")
             {
                 string url = ValidateRemoteUrl(ArgStr(args, "url"));
-                RequireGitApproval("git_remote", "Đổi URL remote '" + name + "' -> " + url, false);
+                RequireGitApproval("git_remote", "Đổi URL remote '" + name + "' -> " + url + " (đổi đích push/pull — luôn hỏi)", true);
                 return GitOk("đổi URL remote " + name, 60, "remote", "set-url", name, url);
             }
             if (action == "remove")
@@ -427,7 +431,7 @@ namespace VibeLor.Core
             if (action == "show")
             {
                 string refName = ValidateStashRef(ArgStr(args, "ref"));
-                var r = RunGitRaw(60, "stash", "show", "-p", refName);
+                var r = RunGitRaw(60, "stash", "show", "-p", "--no-ext-diff", "--no-textconv", refName);
                 if (r.Exit != 0) throw new Exception(GitError("stash show", r));
                 return Truncate(RedactSensitiveDiff(r.Output), MaxOutputChars);
             }
@@ -487,10 +491,12 @@ namespace VibeLor.Core
                 throw new Exception("git_add cần paths (danh sách file) hoặc all=true.");
             bool sensitive = false;
             foreach (var p in paths) if (IsSensitiveFile(p)) sensitive = true;
-            if (all)
+            bool dirPath = false;
+            foreach (var p in paths) if (Directory.Exists(p)) dirPath = true;
+            if (all || dirPath)
             {
-                // add -A stage cả .env/key chưa track: quét status để cảnh
-                // báo + bắt duyệt nguy hiểm, tick auto Git không stage im lặng.
+                // add -A / add thư mục stage cả .env/key chưa track: quét
+                // status để cảnh báo + bắt duyệt nguy hiểm, không stage im lặng.
                 var st = RunGitRaw(60, "status", "--porcelain", "--untracked-files=all");
                 if (st.Exit == 0)
                     foreach (var line in st.Output.Split('\n'))
@@ -524,11 +530,22 @@ namespace VibeLor.Core
             bool all = ArgBool(args, "all");
             bool amend = ArgBool(args, "amend");
             var staged = RunGitRaw(60, "diff", "--cached", "--stat");
+            bool sensitive = false;
+            var stagedNames = RunGitRaw(60, "diff", "--cached", "--name-only");
+            foreach (var line in stagedNames.Output.Split('\n'))
+                if (IsSensitiveFile(line.Trim())) sensitive = true;
+            if (all)
+            {
+                var modified = RunGitRaw(60, "diff", "--name-only");
+                foreach (var line in modified.Output.Split('\n'))
+                    if (IsSensitiveFile(line.Trim())) sensitive = true;
+            }
             string desc = (amend ? "Sửa commit gần nhất (amend, viết lại lịch sử local)" : "Commit") +
                 (all ? " kèm mọi file đã tracked thay đổi (-a)" : "") + ": \"" + Truncate(message, 160) + "\"" +
                 (staged.Output.Length > 0 ? "\nĐã stage:\n" + Truncate(staged.Output, 1500)
-                                           : all ? "" : "\nCẢNH BÁO: chưa có file nào được stage — commit sẽ lỗi/rỗng. git_add trước.");
-            RequireGitApproval("git_commit", desc, amend);
+                                           : all ? "" : "\nCẢNH BÁO: chưa có file nào được stage — commit sẽ lỗi/rỗng. git_add trước.") +
+                (sensitive ? "\nCẢNH BÁO: commit chứa file nhạy cảm (.env/key/secret) — push là lộ secret!" : "");
+            RequireGitApproval("git_commit", desc, amend || sensitive);
             var list = new List<string> { "commit" };
             if (amend) list.Add("--amend");
             if (all) list.Add("-a");
@@ -606,6 +623,10 @@ namespace VibeLor.Core
             bool dangerous = force;
             if (deleteBranch.Length > 0)
             {
+                // git push origin main --delete old xóa CẢ main lẫn old:
+                // --delete áp lên mọi refspec. Chỉ cho xóa một branch đích danh.
+                if (ArgStr(args, "branch").Length > 0)
+                    throw new Exception("git_push delete_branch không đi kèm branch (git sẽ xóa cả hai branch trên remote). Chỉ gửi remote + delete_branch.");
                 ValidateRef(deleteBranch, "tên branch remote");
                 if (label.Length == 0) throw new Exception("Xóa branch remote cần remote (vd remote=origin).");
                 list.Add("--delete"); list.Add(deleteBranch);
@@ -633,7 +654,7 @@ namespace VibeLor.Core
             string action = ArgStr(args, "action").ToLowerInvariant();
             if (action == "abort")
             {
-                RequireGitApproval("git_merge", "Hủy merge đang dở (merge --abort), quay về trước khi merge", false);
+                RequireGitApproval("git_merge", "Hủy merge đang dở (merge --abort), quay về trước khi merge — sửa conflict đang dở sẽ mất", true);
                 return GitOk("merge --abort", 120, "merge", "--abort");
             }
             if (action == "continue")
@@ -660,12 +681,12 @@ namespace VibeLor.Core
             string action = ArgStr(args, "action").ToLowerInvariant();
             if (action == "abort")
             {
-                RequireGitApproval("git_rebase", "Hủy rebase đang dở (rebase --abort)", false);
+                RequireGitApproval("git_rebase", "Hủy rebase đang dở (rebase --abort) — sửa conflict đang dở sẽ mất", true);
                 return GitOk("rebase --abort", 120, "rebase", "--abort");
             }
             if (action == "continue" || action == "skip")
             {
-                RequireGitApproval("git_rebase", "Rebase --" + action + " sau khi sửa conflict + git_add", false);
+                RequireGitApproval("git_rebase", "Rebase --" + action + (action == "skip" ? " — BỎ commit đang rebase" : " sau khi sửa conflict + git_add"), action == "skip");
                 return GitOk("rebase --" + action, 180, "rebase", "--" + action);
             }
             string onto = ValidateRev(ArgStr(args, "onto"), "branch/ref đích (onto)");
@@ -684,7 +705,7 @@ namespace VibeLor.Core
             string action = ArgStr(args, "action").ToLowerInvariant();
             if (action == "abort" || action == "continue")
             {
-                RequireGitApproval(tool, verb + " --" + action, false);
+                RequireGitApproval(tool, verb + " --" + action + (action == "abort" ? " — sửa conflict đang dở sẽ mất" : ""), action == "abort");
                 return GitOk(verb + " --" + action, 120, verb, "--" + action);
             }
             string rev = ValidateRev(ArgStr(args, "ref"), "commit/ref");
@@ -783,11 +804,16 @@ namespace VibeLor.Core
             if (Directory.Exists(full) && Directory.GetFileSystemEntries(full).Length > 0)
                 throw new Exception("Thư mục đích đã tồn tại và không trống: " + dir);
             string branch = ArgStr(args, "branch");
+            bool localSource = url.StartsWith("file:", StringComparison.OrdinalIgnoreCase) ||
+                !Regex.IsMatch(url, @"^(https?|ssh|git)://", RegexOptions.IgnoreCase) &&
+                !Regex.IsMatch(url, @"^[^/@:]+@[^/:]+:");
             var list = new List<string> { "clone" };
+            if (localSource) list.Add("--no-hardlinks");
             if (branch.Length > 0) { list.Add("-b"); list.Add(ValidateRef(branch, "tên branch")); }
             list.Add("--"); list.Add(url); list.Add(full);
             RequireGitApproval("git_clone",
-                "Clone " + RedactRemoteUrls(url) + " vào " + dir + " trong workspace", false);
+                "Clone " + RedactRemoteUrls(url) + " vào " + dir + " trong workspace" +
+                (localSource ? " (nguồn local/file:// ngoài workspace — luôn hỏi)" : ""), localSource);
             return GitOk("clone vào " + dir, 600, list.ToArray());
         }
 

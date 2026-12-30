@@ -6,7 +6,7 @@ Không cần nâng cấp Visual Studio 2026. Không cần chuyển sang VS Code.
 
 > **VibeLor sinh ra cho trường hợp này:** bạn bị khóa ở Visual Studio 2022, phải dùng gateway/model nội bộ vì riêng tư hoặc chi phí, model có thể yếu (Qwen Flash) và token phải tiết kiệm — nhưng vẫn muốn agent tự đọc project, sửa nhiều file, build/test, tự sửa lỗi, với duyệt diff rõ ràng trước mọi thay đổi.
 
-Phiên bản hiện tại: **1.2.26** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
+Phiên bản hiện tại: **1.2.27** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
 
 ---
 
@@ -262,7 +262,7 @@ scripts/build.ps1      Build trên Windows/VS2022
 dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
-177 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
+180 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
 
 ---
 

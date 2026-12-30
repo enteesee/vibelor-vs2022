@@ -960,6 +960,10 @@ namespace VibeLor.VS2022
             { error = "Lỗi: Temperature phải là số 0–2."; return false; }
             if (!int.TryParse(_maxSteps.Text.Trim(), out n) || n < 1 || n > 200)
             { error = "Lỗi: Số bước agent tối đa phải là số 1–200."; return false; }
+            if (!int.TryParse(_firstByteTimeout.Text.Trim(), out n) || n < 15 || n > 1800)
+            { error = "Lỗi: Timeout chờ phản hồi phải là số 15–1800 giây."; return false; }
+            if (!int.TryParse(_idleTimeout.Text.Trim(), out n) || n < 15 || n > 1800)
+            { error = "Lỗi: Timeout im lặng stream phải là số 15–1800 giây."; return false; }
             return true;
         }
 

@@ -324,7 +324,7 @@ namespace VibeLor.VS2022
                 if (line.StartsWith("* ")) line = line.Substring(2).Trim();
                 int space = line.IndexOf(' ');
                 string name = space > 0 ? line.Substring(0, space) : line;
-                if (name.Contains("->")) continue;
+                if (name.Contains("->") || name.StartsWith("(")) continue; // detached HEAD
                 if (!list.Contains(name)) list.Add(name);
             }
             return list;

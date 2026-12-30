@@ -43,6 +43,14 @@ namespace VibeLor.Core
             // Chặn symlink/junction trong workspace trỏ ra ngoài: kiểm tra reparse point
             // từng đoạn dưới root (root tự nó có thể là junction hợp lệ nên bỏ qua).
             string rel = full.Length > root.Length ? full.Substring(root.Length) : "";
+            foreach (var seg in rel.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                         StringSplitOptions.RemoveEmptyEntries))
+            {
+                // NTFS alternate data stream (file.txt:stream, .env::$DATA)
+                // vòng qua kiểm tra tên file nhạy cảm + giấu nội dung khỏi git diff.
+                if (seg.Contains(":") || seg.EndsWith(".") || seg.EndsWith(" "))
+                    throw new Exception("Đường dẫn chứa ký tự không hợp lệ (ADS/dấu chấm cuối): " + path);
+            }
             string cur = root.TrimEnd(Path.DirectorySeparatorChar);
             foreach (var seg in rel.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
                          StringSplitOptions.RemoveEmptyEntries))
@@ -207,6 +215,8 @@ namespace VibeLor.Core
         {
             string full = ResolvePath((string)args["path"]);
             if (!File.Exists(full)) throw new Exception("Không thấy file: " + Rel(full));
+            if (IsProtectedPath(full))
+                throw new Exception("Đường dẫn nội bộ không đọc tự động: " + Rel(full));
             if (IsSensitiveFile(full))
                 throw new Exception("File nhạy cảm (" + Path.GetFileName(full) + ") không đọc tự động để tránh rò secret lên gateway. Người dùng tự mở kiểm tra nếu cần.");
             if (new FileInfo(full).Length > 2 * 1024 * 1024)
@@ -226,10 +236,54 @@ namespace VibeLor.Core
 
         internal static bool IsSensitiveFile(string full)
         {
-            string name = Path.GetFileName(full).ToLowerInvariant();
+            string name = Path.GetFileName(full ?? "").ToLowerInvariant();
+            string dir = (Path.GetDirectoryName(full ?? "") ?? "").Replace('\\', '/').ToLowerInvariant();
+            if (dir.Contains("/.aws") || dir.Contains("/.ssh") || dir.Contains("/.azure") ||
+                dir.Contains("/.kube") || dir.Contains("/.gnupg")) return true;
             return name == ".env" || name.StartsWith(".env.") || name.EndsWith(".key") ||
-                   name.EndsWith(".pem") || name.EndsWith(".pfx") || name == "credentials.json" ||
+                   name.EndsWith(".pem") || name.EndsWith(".pfx") || name.EndsWith(".ppk") ||
+                   name == "credentials.json" || name == "credentials" ||
+                   name == "id_rsa" || name == "id_ed25519" || name == "id_ecdsa" || name == "id_dsa" ||
+                   name == ".npmrc" || name == ".pypirc" || name == ".netrc" || name == "_netrc" ||
+                   name.Contains("service-account") && name.EndsWith(".json") ||
                    name.Contains("secret") && (name.EndsWith(".json") || name.EndsWith(".txt") || name.EndsWith(".xml"));
+        }
+
+        /// <summary>Đường dẫn nội bộ không cho agent đọc/ghi như file thường:
+        /// .git (config/hooks chứa credential + code chạy khi git), .vs,
+        /// .vibelor/checkpoints (blob + manifest restore). Ghi .git/hooks
+        /// bằng tick sửa file rồi commit là chạy code không qua duyệt terminal.</summary>
+        internal bool IsProtectedPath(string full)
+        {
+            string rel = Rel(full).Replace('\\', '/').ToLowerInvariant();
+            return rel == ".git" || rel.StartsWith(".git/") ||
+                   rel == ".vs" || rel.StartsWith(".vs/") ||
+                   rel.StartsWith(".vibelor/checkpoints/") || rel == ".vibelor/checkpoints";
+        }
+
+        /// <summary>File luật dự án: sửa được nhưng luôn hỏi duyệt đích danh,
+        /// tick auto-approve sửa file thường không bao gồm (prompt injection bền).</summary>
+        internal bool IsRulesPath(string full)
+        {
+            string rel = Rel(full).Replace('\\', '/').ToLowerInvariant();
+            return rel == "agents.md" || rel.StartsWith(".vibelor/rules/");
+        }
+
+        private bool NeedApprovalForPath(string tool, string desc, FileChange change, ChangeKind kind, string full)
+        {
+            if (IsRulesPath(full))
+            {
+                if (_approval == null) return false;
+                return _approval.Approve(tool, desc + " (file luật dự án — luôn hỏi, không tự duyệt)", change, kind);
+            }
+            return NeedApproval(tool, desc, change, kind);
+        }
+
+        private void GuardProtectedWrite(string full)
+        {
+            if (IsProtectedPath(full))
+                throw new Exception("Đường dẫn nội bộ bị chặn ghi/xóa: " + Rel(full) +
+                    " (.git/.vs/checkpoint không sửa bằng tool file).");
         }
 
         private string ListFiles(JObject args)
@@ -354,6 +408,7 @@ namespace VibeLor.Core
         private string WriteFile(JObject args, ToolResult result, bool createOnly)
         {
             string full = ResolvePath((string)args["path"]);
+            GuardProtectedWrite(full);
             string content = (string)args["content"] ?? "";
             bool exists = File.Exists(full);
             if (createOnly && exists) throw new Exception("File đã tồn tại: " + Rel(full) + " (dùng edit_file/write_file).");
@@ -361,9 +416,9 @@ namespace VibeLor.Core
             string old = oldBytes == null ? null : DecodeBytes(oldBytes);
             var change = new FileChange { Path = Rel(full), OldContent = old, OldBytes = oldBytes, NewContent = content };
             change.Diff = UnifiedDiff.Create(change.Path, old ?? "", content);
-            if (!NeedApproval(createOnly ? "create_file" : "write_file",
+            if (!NeedApprovalForPath(createOnly ? "create_file" : "write_file",
                     (exists ? "Ghi đè " : "Tạo ") + change.Path, change,
-                    exists ? ChangeKind.EditFile : ChangeKind.CreateFile))
+                    exists ? ChangeKind.EditFile : ChangeKind.CreateFile, full))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
             Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
             Directory.CreateDirectory(Path.GetDirectoryName(full));
@@ -376,6 +431,7 @@ namespace VibeLor.Core
         private string EditFile(JObject args, ToolResult result)
         {
             string full = ResolvePath((string)args["path"]);
+            GuardProtectedWrite(full);
             if (!File.Exists(full)) throw new Exception("Không thấy file: " + Rel(full));
             string oldText = (string)args["old_text"];
             string newText = (string)args["new_text"] ?? "";
@@ -404,7 +460,7 @@ namespace VibeLor.Core
                 : content.Substring(0, idx) + newText + content.Substring(idx + oldText.Length);
             var change = new FileChange { Path = Rel(full), OldContent = content, OldBytes = oldBytes, NewContent = updated };
             change.Diff = UnifiedDiff.Create(change.Path, content, updated);
-            if (!NeedApproval("edit_file", "Sửa " + change.Path, change, ChangeKind.EditFile))
+            if (!NeedApprovalForPath("edit_file", "Sửa " + change.Path, change, ChangeKind.EditFile, full))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
             Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
             File.WriteAllBytes(full, EncodeLike(oldBytes, updated));
@@ -416,13 +472,14 @@ namespace VibeLor.Core
         private string DeleteFile(JObject args, ToolResult result)
         {
             string full = ResolvePath((string)args["path"]);
+            GuardProtectedWrite(full);
             if (!File.Exists(full)) throw new Exception("Không thấy file: " + Rel(full));
             byte[] oldBytes = File.ReadAllBytes(full);
             string old = DecodeBytes(oldBytes);
             var change = new FileChange { Path = Rel(full), OldContent = old, OldBytes = oldBytes, NewContent = "", Deleted = true };
             change.Diff = UnifiedDiff.Create(change.Path, old, "");
             // Xóa chỉ tự duyệt khi user tick riêng AutoApproveDeleteFile (hoặc FullAuto)
-            if (!NeedApproval("delete_file", "XÓA " + change.Path, change, ChangeKind.DeleteFile))
+            if (!NeedApprovalForPath("delete_file", "XÓA " + change.Path, change, ChangeKind.DeleteFile, full))
                 throw new Exception("Người dùng từ chối xóa " + change.Path);
             Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
             File.Delete(full);

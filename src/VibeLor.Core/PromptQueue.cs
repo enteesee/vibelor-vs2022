@@ -128,6 +128,15 @@ namespace VibeLor.Core
             EditingId = null;
         }
 
+        /// <summary>Đẩy lại đầu hàng đợi khi lượt chưa khởi động được (chưa
+        /// cấu hình API): mục đã dequeue không bị mất.</summary>
+        public bool RequeueFront(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || IsFull) return false;
+            _items.Insert(0, new QueuedPrompt { Id = Guid.NewGuid().ToString("N"), Text = text.Trim() });
+            return true;
+        }
+
         public void Pause(string reason)
         {
             if (_items.Count == 0) return;

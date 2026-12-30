@@ -536,7 +536,7 @@ namespace VibeLor.VS2022
 
         /// <summary>Đưa tin vào hàng đợi khi đang xử lý. Đầy (10) thì giữ nguyên
         /// chữ trong ô nhập + báo rõ, không nuốt tin.</summary>
-        private void EnqueuePrompt(string task)
+        private void EnqueuePrompt(string task, bool clearInput = true)
         {
             var item = _queue.Enqueue(task);
             if (item == null)
@@ -545,11 +545,11 @@ namespace VibeLor.VS2022
                     ") — chờ lượt hiện tại xong hoặc xóa bớt mục.", Theme.Warning);
                 return;
             }
-            _input.Text = "";
+            if (clearInput) _input.Text = "";
             RefreshQueueTray();
             UpdateInputState();
             SetStatus("Đã vào hàng đợi (#" + _queue.Count + ") — chạy sau lượt hiện tại, sửa/xóa ngay trên ô nhập.", Theme.Accent);
-            _input.Focus();
+            if (clearInput) _input.Focus();
         }
 
         /// <summary>Dựng lại khay hàng đợi trên ô nhập: header trạng thái +
@@ -880,6 +880,7 @@ namespace VibeLor.VS2022
                     ? "AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…"
                     : "Mô tả việc cần làm, hoặc hỏi VibeLor…";
             _undoBtn.IsEnabled = !running;
+            if (_gitBtn != null) _gitBtn.IsEnabled = !running; // panel Git không chạy song song agent
             _checkpointBtn.IsEnabled = !running;
             // Cài đặt + Lịch sử KHÔNG khóa khi đang xử lý (user chốt 30/12/2026):
             // xem/sửa cài đặt thoải mái (lưu giữa lượt thì áp từ lượt sau), xem
@@ -960,6 +961,7 @@ namespace VibeLor.VS2022
         {
             if (_loadingModels || string.IsNullOrWhiteSpace(_settings.BaseUrl)) return;
             _loadingModels = true;
+            string baseUrlAtStart = ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
             SetStatus("Đang tải danh sách model…", Theme.Accent);
             try
             {
@@ -967,8 +969,9 @@ namespace VibeLor.VS2022
                 using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                 {
                     var models = await client.ListModelsAsync(cts.Token);
+                    if (ApiClient.NormalizeBaseUrl(_settings.BaseUrl) != baseUrlAtStart) return;
                     _settings.CachedModels = models;
-                    _settings.CachedModelsBaseUrl = ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
+                    _settings.CachedModelsBaseUrl = baseUrlAtStart;
                     _modelsLoadedFor = _settings.CachedModelsBaseUrl;
                     SaveSettingsSafe();
                     SetModelComboItems(ApiClient.FilterChatModels(models, _settings.Model));
@@ -1211,7 +1214,7 @@ namespace VibeLor.VS2022
             // Đang sửa mục hàng đợi cũng vậy — không ghi đè bản sửa/nháp.
             if (_cts != null || _queue.EditingId != null)
             {
-                EnqueuePrompt(PromptShortcuts.Expand(prompt.Trim()));
+                EnqueuePrompt(PromptShortcuts.Expand(prompt.Trim()), _queue.EditingId == null);
                 return;
             }
             // Không ghi đè bản nháp user đang gõ dở
@@ -1232,6 +1235,11 @@ namespace VibeLor.VS2022
                 bool ok = await RunOneAsync(task);
                 if (!ok)
                 {
+                    // Chưa cấu hình API: tin chưa chạy không được mất — đẩy
+                    // lại đầu hàng đợi, cấu hình xong bấm Tiếp tục là chạy.
+                    if (string.IsNullOrWhiteSpace(_settings.BaseUrl) ||
+                        string.IsNullOrWhiteSpace(_settings.Model))
+                        _queue.RequeueFront(task);
                     if (_queue.Count > 0)
                     {
                         RefreshQueueTray();
@@ -1276,6 +1284,7 @@ namespace VibeLor.VS2022
             _cts = cts;
             _stopBtn.Visibility = Visibility.Visible;
             _stopBtn.IsEnabled = true;
+            if (!_renderTimer.IsEnabled) _renderTimer.Start();
             UpdateInputState();
             RefreshQueueTray();
             _runStartedUtc = DateTime.UtcNow;
@@ -1414,6 +1423,9 @@ namespace VibeLor.VS2022
                         FinalizeStreamingCard();
                         AddErrorCard(ev.Text);
                         break;
+                    case "system":
+                        if (!string.IsNullOrEmpty(ev.Text)) AddSystemCard(ev.Text);
+                        break;
                     case "step":
                         SetStatus(ev.Text + "…", Theme.Accent);
                         break;
@@ -1431,7 +1443,9 @@ namespace VibeLor.VS2022
         {
             if (!_streamDirty || _streamingText == null)
             {
-                _renderTimer.Stop();
+                // Đang chạy vẫn giữ timer cho heartbeat (đồng hồ sống), chỉ
+                // dừng khi hết lượt — chờ gateway/tool dài vẫn phải tick.
+                if (_cts == null) _renderTimer.Stop();
                 return;
             }
             // Đang bôi đen chọn chữ để copy thì KHÔNG dựng lại document dưới

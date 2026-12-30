@@ -686,6 +686,8 @@ namespace VibeLor.VS2022
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
+            "                  VerticalScrollBarVisibility=\"{TemplateBinding VerticalScrollBarVisibility}\"" +
+            "                  HorizontalScrollBarVisibility=\"{TemplateBinding HorizontalScrollBarVisibility}\"" +
             "                  VerticalAlignment=\"{TemplateBinding VerticalContentAlignment}\"/>" +
             "  </Border>" +
             "  <ControlTemplate.Triggers>" +

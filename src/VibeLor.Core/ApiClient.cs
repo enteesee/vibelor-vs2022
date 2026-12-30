@@ -346,11 +346,15 @@ namespace VibeLor.Core
                         cts.CancelAfter(TimeSpan.FromSeconds(30));
                         HttpResponseMessage resp;
                         try { resp = await client.GetAsync(baseUrl + "/models", cts.Token).ConfigureAwait(false); }
-                        catch (OperationCanceledException) { throw; }
+                        catch (OperationCanceledException)
+                        {
+                            if (ct.IsCancellationRequested) throw;
+                            throw new TimeoutException("GET /models không phản hồi sau 30 giây.");
+                        }
                         catch (Exception ex) { throw new Exception(ScrubSecrets(ex.Message)); }
                         using (resp)
                         {
-                            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            string body = await ReadBodyCappedAsync(resp, ct).ConfigureAwait(false);
                             int status = (int)resp.StatusCode;
                             if (IsRedirect(status)) throw new Exception(RedirectError(resp));
                             if (!resp.IsSuccessStatusCode)
@@ -415,6 +419,7 @@ namespace VibeLor.Core
             Action<StreamChunk> tracked = chunk =>
             {
                 if (!string.IsNullOrEmpty(chunk.Text) || !string.IsNullOrEmpty(chunk.Reasoning) ||
+                    chunk.Usage != null || chunk.FinishReason != null ||
                     (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0)) emitted = true;
                 onChunk(chunk);
             };
@@ -487,7 +492,7 @@ namespace VibeLor.Core
                             if (IsRedirect(status)) throw new Exception(RedirectError(resp));
                             if (!resp.IsSuccessStatusCode)
                             {
-                                string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                                string body = await ReadBodyCappedAsync(resp, ct).ConfigureAwait(false);
                                 // Provider từ chối reasoning_effort / tools: bỏ dần rồi thử lại 1 lần
                                 if (status == 400 && !retried400)
                                 {
@@ -524,7 +529,7 @@ namespace VibeLor.Core
             foreach (var m in messages)
             {
                 var o = new JObject { ["role"] = m.Role };
-                if (m.Content != null) o["content"] = m.Content;
+                o["content"] = m.Content ?? ""; // gateway strict bat buoc co field content
                 if (m.ToolCallId != null) o["tool_call_id"] = m.ToolCallId;
                 if (m.ToolCalls != null && m.ToolCalls.Count > 0)
                 {
@@ -563,13 +568,26 @@ namespace VibeLor.Core
 
         // Đọc stream có hủy thật: ReadAsync nhận token nên nút Dừng ăn cả khi gateway
         // treo không gửi byte nào (ReadLineAsync không nhận token).
-        private async Task<string> ReadAllCancellableAsync(Stream stream, CancellationToken ct)
+        private async Task<string> ReadBodyCappedAsync(HttpResponseMessage resp, CancellationToken ct)
+        {
+            using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                return await ReadAllCancellableAsync(stream, ct, 64 * 1024).ConfigureAwait(false);
+        }
+
+        private async Task<string> ReadAllCancellableAsync(Stream stream, CancellationToken ct, int maxBytes = 16 * 1024 * 1024)
         {
             var ms = new MemoryStream();
             var buf = new byte[8192];
             int n;
             while ((n = await ReadIdleAsync(stream, buf, ct).ConfigureAwait(false)) > 0)
+            {
+                if (ms.Length + n > maxBytes)
+                {
+                    if (maxBytes <= 64 * 1024) { ms.Write(buf, 0, (int)Math.Max(0, maxBytes - ms.Length)); break; }
+                    throw new Exception("Gateway trả body quá lớn (>" + (maxBytes / 1024 / 1024) + "MB) — đã dừng để không phình RAM trong Visual Studio.");
+                }
                 ms.Write(buf, 0, n);
+            }
             return Encoding.UTF8.GetString(ms.ToArray());
         }
 
@@ -619,6 +637,12 @@ namespace VibeLor.Core
                 var decoder = Encoding.UTF8.GetDecoder();
                 int n;
                 bool done = false;
+                bool sawFinish = false;
+                Action<StreamChunk> tracked = chunk =>
+                {
+                    if (chunk.FinishReason != null) sawFinish = true;
+                    onChunk(chunk);
+                };
                 while (!done && (n = await ReadIdleAsync(stream, buf, ct).ConfigureAwait(false)) > 0)
                 {
                     var chars = new char[decoder.GetCharCount(buf, 0, n)];
@@ -630,12 +654,16 @@ namespace VibeLor.Core
                     {
                         string line = text.Substring(0, idx).TrimEnd('\r');
                         text = text.Substring(idx + 1);
-                        if (ProcessSseLine(line, toolAcc, onChunk)) { done = true; break; }
+                        if (ProcessSseLine(line, toolAcc, tracked)) { done = true; break; }
                     }
                     pending.Clear(); pending.Append(text);
+                    if (pending.Length > 1024 * 1024)
+                        throw new Exception("Gateway gửi một dòng SSE quá dài (>1MB) — đã dừng để không phình RAM.");
                 }
                 if (!done && pending.Length > 0)
-                    ProcessSseLine(pending.ToString().TrimEnd('\r'), toolAcc, onChunk);
+                    ProcessSseLine(pending.ToString().TrimEnd('\r'), toolAcc, tracked);
+                if (!done && !sawFinish)
+                    throw new Exception("Stream từ model bị cắt giữa chừng (không có [DONE]/finish_reason). Câu trả lời/tool-call dở không được thực thi.");
                 EmitToolCalls(toolAcc, onChunk);
             }
         }
@@ -741,8 +769,12 @@ namespace VibeLor.Core
                                 }
                                 var argsTok = fn["arguments"];
                                 if (argsTok != null)
+                                {
                                     acc.ArgumentsJson += argsTok.Type == JTokenType.String
                                         ? (string)argsTok : argsTok.ToString(Formatting.None);
+                                    if (acc.ArgumentsJson.Length > 512 * 1024)
+                                        throw new Exception("Tool-call arguments quá dài (>512KB) — model/gateway bất thường, đã dừng.");
+                                }
                             }
                         }
                 }

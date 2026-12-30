@@ -520,6 +520,22 @@ class Program
             Check("display-emoji-sanitized", disp.Contains("[OK]") && disp.Contains("[X]") &&
                 disp.Contains("tiếng Việt giữ nguyên") && !disp.Contains("✅") && !disp.Contains("▶"), disp);
 
+            // ---- 1.2.27: .git nội bộ không đọc/ghi, push delete+branch chặn, queue requeue ----
+            Directory.CreateDirectory(Path.Combine(root, ".git", "hooks"));
+            File.WriteAllText(Path.Combine(root, ".git", "config"), "url = https://token@x");
+            var protTools = new ToolExecutor(sensSettings, host, null);
+            var readGit = protTools.Execute(new ToolCall { Id = "p4c", Name = "read_file",
+                ArgumentsJson = "{\"path\":\".git/config\"}" });
+            Check("read-git-config-blocked", readGit.IsError && !readGit.Output.Contains("token@"), readGit.Output);
+            var writeHook = protTools.Execute(new ToolCall { Id = "p4d", Name = "create_file",
+                ArgumentsJson = "{\"path\":\".git/hooks/pre-commit\",\"content\":\"evil\"}" });
+            Check("write-git-hook-blocked", writeHook.IsError &&
+                !File.Exists(Path.Combine(root, ".git", "hooks", "pre-commit")), writeHook.Output);
+            var qFront = new PromptQueue();
+            qFront.Enqueue("mot"); qFront.Enqueue("hai");
+            QueuedPrompt dq; qFront.TryDequeueNext(out dq);
+            Check("queue-requeue-front", qFront.RequeueFront(dq.Text) && qFront.Items[0].Text == "mot" && qFront.Count == 2);
+
             // ---- edit giữ CRLF + BOM ----
             string crlfPath = Path.Combine(root, "crlf.txt");
             File.WriteAllBytes(crlfPath, new byte[] { 0xEF, 0xBB, 0xBF }
@@ -657,7 +673,7 @@ class Program
             // Hàng đợi tin nhắn: FIFO, sửa/xóa/đẩy lên đầu, tạm dừng sau Dừng/lỗi
             var queue = new PromptQueue();
             var q1 = queue.Enqueue("  việc một  ");
-            var q2 = queue.Enqueue("việc hai\ndòng phụ");
+            var qRequeue = queue.Enqueue("việc hai\ndòng phụ");
             var q3 = queue.Enqueue("việc ba");
             Check("queue-enqueue-trim", queue.Count == 3 && q1.Text == "việc một");
             Check("queue-enqueue-empty-null", queue.Enqueue("   ") == null && queue.Count == 3);
@@ -665,20 +681,20 @@ class Program
             Check("queue-fifo", queue.TryDequeueNext(out next) && next.Id == q1.Id && queue.Count == 2);
             queue.Enqueue("việc bốn");
             Check("queue-move-to-front", queue.MoveToFront(q3.Id) && queue.Items[0].Id == q3.Id &&
-                queue.Items[1].Id == q2.Id);
+                queue.Items[1].Id == qRequeue.Id);
             // Sửa giữ nguyên vị trí; đang sửa mục đầu thì giữ lại không tự chạy
             Check("queue-edit-begin", queue.BeginEdit(q3.Id) == "việc ba" && queue.IsHeadHeldForEdit);
             Check("queue-head-held-while-editing", !queue.TryDequeueNext(out next) && queue.Count == 3);
             Check("queue-edit-commit-keeps-place", queue.CommitEdit("việc ba đã sửa") &&
                 queue.Items[0].Text == "việc ba đã sửa" && queue.EditingId == null);
             // Sửa mục phía sau không chặn mục đầu
-            queue.BeginEdit(q2.Id);
+            queue.BeginEdit(qRequeue.Id);
             Check("queue-edit-nonhead-not-blocking", queue.TryDequeueNext(out next) && next.Text == "việc ba đã sửa");
             queue.CancelEdit();
-            Check("queue-edit-cancel", queue.EditingId == null && queue.Find(q2.Id).Text.Contains("việc hai"));
+            Check("queue-edit-cancel", queue.EditingId == null && queue.Find(qRequeue.Id).Text.Contains("việc hai"));
             // Sửa thành rỗng = xóa mục
-            queue.BeginEdit(q2.Id);
-            Check("queue-edit-empty-removes", queue.CommitEdit("  ") && queue.Find(q2.Id) == null);
+            queue.BeginEdit(qRequeue.Id);
+            Check("queue-edit-empty-removes", queue.CommitEdit("  ") && queue.Find(qRequeue.Id) == null);
             // Tạm dừng: không tự chạy tiếp, Tiếp tục mới chạy
             queue.Pause("đã bấm Dừng");
             Check("queue-paused-blocks", queue.IsPaused && !queue.TryDequeueNext(out next));

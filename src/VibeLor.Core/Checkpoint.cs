@@ -159,28 +159,41 @@ namespace VibeLor.Core
             if (File.Exists(Path.Combine(dir, "restored.txt")))
                 throw new Exception("Checkpoint này đã khôi phục rồi. Chạy agent lượt mới để tạo checkpoint mới.");
             var manifest = ReadManifest(dir);
-            var restored = new List<string>();
+            // Preflight toàn bộ trước khi đụng file đầu tiên: manifest/blob
+            // hỏng ở file thứ 7 không được để 6 file đầu đã bị ghi đè dở dang.
+            var plan = new List<string[]>();
             foreach (var f in (JArray)manifest["files"])
             {
                 string rel = (string)f["path"];
-                string full = _resolve(rel); // kẹp workspace, manifest bị sửa tay cũng không thoát được
+                string full = _resolve(rel);
                 bool existed = (bool?)f["existed"] ?? false;
-                if (!existed)
+                string blob = null;
+                if (existed)
+                {
+                    blob = Path.GetFileName((string)f["blob"] ?? "");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(blob, @"^\d{4,}\.blob$") ||
+                        !File.Exists(Path.Combine(dir, blob)))
+                        throw new Exception("Manifest checkpoint hỏng (blob thiếu/không hợp lệ): " + rel + " — chưa khôi phục file nào.");
+                }
+                plan.Add(new[] { rel, full, existed ? "1" : "0", blob });
+            }
+            var restored = new List<string>();
+            foreach (var item in plan)
+            {
+                string rel = item[0], full = item[1];
+                if (item[2] == "0")
                 {
                     if (File.Exists(full)) File.Delete(full);
                 }
                 else
                 {
-                    string blob = Path.GetFileName((string)f["blob"] ?? "");
-                    if (!System.Text.RegularExpressions.Regex.IsMatch(blob, @"^\d{4}\.blob$"))
-                        throw new Exception("Manifest checkpoint hỏng (blob không hợp lệ): " + rel);
-                    byte[] bytes = File.ReadAllBytes(Path.Combine(dir, blob));
+                    byte[] bytes = File.ReadAllBytes(Path.Combine(dir, item[3]));
                     Directory.CreateDirectory(Path.GetDirectoryName(full));
                     File.WriteAllBytes(full, bytes);
                 }
                 restored.Add(rel);
             }
-            try { File.WriteAllText(Path.Combine(dir, "restored.txt"), DateTime.Now.ToString("o")); } catch { }
+            File.WriteAllText(Path.Combine(dir, "restored.txt"), DateTime.Now.ToString("o"));
             if (id == _activeId) { _activeId = null; _recorded.Clear(); }
             return restored;
         }
