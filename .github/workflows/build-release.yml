@@ -131,7 +131,18 @@ jobs:
           if ($parseCount -eq 0 -or $nsCount -lt $parseCount) {
             throw "Theme.cs: $parseCount template XamlReader.Parse nhưng chỉ $nsCount khai báo xmlns:x — thiếu xmlns:x là mở VibeLor exception ngay"
           }
-          Write-Host "Menu/tool window + phím tắt + version + xmlns:x guard OK ($mv)"
+          # Chặn tái phát lag khởi động (user báo 30/12/2026 mở VS xoay Not
+          # Responding sau khi cài): Package init không được lấy DTE đồng bộ
+          # và hiện tool window mặc định phải hoãn tới ApplicationIdle, không
+          # ép dựng WPF giữa lúc VS nạp solution. Kiểm tra lời gọi thật có
+          # dấu ngoặc, không match chữ trong comment.
+          if ($package -match 'GetServiceAsync\(typeof\(EnvDTE\.DTE\)\)') {
+            throw "Package.cs lấy DTE lúc init — ép VS dựng automation giữa khởi động gây lag/Not Responding, VsHost phải lấy lười"
+          }
+          if ($package -notmatch 'DispatcherPriority\.ApplicationIdle') {
+            throw "Package.cs thiếu hoãn hiện tool window tới ApplicationIdle — hiện đồng bộ trong InitializeAsync gây lag khởi động VS"
+          }
+          Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
       # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.

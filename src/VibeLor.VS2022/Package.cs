@@ -3,7 +3,6 @@ using System.ComponentModel.Design;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
-using EnvDTE80;
 using VibeLor.Core;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
@@ -13,7 +12,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.13")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.14")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -54,8 +53,11 @@ namespace VibeLor.VS2022
             OleMenuCommandService commandService = null;
             try
             {
-                var dte = await GetServiceAsync(typeof(EnvDTE.DTE)) as DTE2;
-                Host = new VsHost(dte);
+                // KHÔNG lấy DTE lúc khởi động: ép VS dựng automation object giữa lúc
+                // đang nạp solution làm UI thread khựng/Not Responding (user báo
+                // 30/12/2026 mở VS rất lag sau khi cài). VsHost tự lấy DTE lười
+                // khi agent thật sự cần (mở file, Error List, solution...).
+                Host = new VsHost(null);
                 commandService = await GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService;
             }
             catch (Exception ex)
@@ -84,16 +86,30 @@ namespace VibeLor.VS2022
                 AddCommand(commandService, CommandIds.InlineComplete, (s, e) => InlineCompletion.TriggerManual());
             }
 
-            // Hiện mặc định lên UI ngay khi mở VS (user chốt 30/12/2026: cài xong
-            // không thấy tool đâu cả, để hiển thị mặc định, không cần thì đóng lại).
-            // Package đã autoload cả NoSolution + SolutionExists nên đoạn này chạy
-            // mỗi lần mở VS, không phụ thuộc menu/phím tắt. Đóng tab chỉ ẩn trong
-            // phiên hiện tại; muốn tắt hẳn tự hiện thì bỏ tick trong Cài đặt.
-            // Bọc try/catch + log: lỗi hiện cửa sổ không được giết package load.
+            // Hiện mặc định lên UI khi mở VS (user chốt 30/12/2026: cài xong không
+            // thấy tool đâu cả, để hiển thị mặc định, không cần thì đóng lại) —
+            // nhưng HOÃN tới khi VS rảnh (ApplicationIdle), không ép dựng tool
+            // window/WPF đồng bộ ngay trong InitializeAsync giữa lúc VS đang nạp
+            // solution: đó là nguyên nhân mở VS lag/xoay Not Responding user báo
+            // 30/12/2026. Tab vẫn tự hiện sau khi khởi động xong, không cần menu.
+            // Đóng tab chỉ ẩn trong phiên hiện tại; tắt hẳn tự hiện thì bỏ tick
+            // trong Cài đặt. Lỗi hiện cửa sổ ghi log, không giết package load.
             if (Settings != null && Settings.ShowOnStartup)
             {
-                try { ShowToolWindow(); }
-                catch (Exception ex) { LogLoadError(appDir, ex); }
+                var dispatcher = System.Windows.Application.Current != null
+                    ? System.Windows.Application.Current.Dispatcher : null;
+                if (dispatcher != null)
+                {
+                    dispatcher.BeginInvoke(
+                        System.Windows.Threading.DispatcherPriority.ApplicationIdle,
+                        new Action(() =>
+                        {
+                            try { ShowToolWindow(); }
+                            catch (Exception ex) { LogLoadError(appDir, ex); }
+                        }));
+                }
+                else
+                    LogLoadError(appDir, new Exception("Không có WPF Dispatcher lúc init — tab VibeLor không tự hiện, mở tay bằng View > Other Windows > VibeLor."));
             }
         }
 
