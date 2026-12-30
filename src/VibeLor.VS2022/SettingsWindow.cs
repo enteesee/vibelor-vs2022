@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,7 +21,7 @@ namespace VibeLor.VS2022
         private TextBox _apiKeyVisible;
         private PasswordBox _apiKey;
         private ComboBox _reasoning, _proxyMode, _approval;
-        private TextBox _maxTokens, _context, _temperature, _maxSteps;
+        private TextBox _maxTokens, _context, _temperature, _maxSteps, _firstByteTimeout, _idleTimeout;
         private CheckBox _inline, _nativeTools, _showKey, _showOnStartup;
         private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest;
         private bool _syncingApproval;
@@ -28,6 +29,20 @@ namespace VibeLor.VS2022
         private TextBlock _status;
         private CancellationTokenSource _opCts;
         private string _testedResolvedBaseUrl;
+        // Hộp chọn model: list bấm chọn + tìm kiếm, vẫn nhập tay được khi
+        // gateway chặn /models. Tự tải khi mở Cài đặt / đổi Base URL / key.
+        private Border _modelPanel;
+        private ListBox _modelListBox;
+        private TextBox _modelSearch;
+        private CheckBox _modelShowAll;
+        private TextBlock _modelHint;
+        private List<string> _allModels = new List<string>();
+        private string _loadedForBaseUrl = "";
+        private bool _autoLoadTried;
+        private ComboBox _preset;
+        private TextBlock _presetHint;
+        private bool _syncingPreset;
+        private Button[] _approvalPills;
 
         public SettingsWindow(AiSettings settings, Storage storage)
         {
@@ -44,6 +59,15 @@ namespace VibeLor.VS2022
             Closed += OnWindowClosed;
             Theme.ToolWindow(this);
             Build();
+            // Có sẵn Base URL thì tự tải list model ngay khi mở (không chặn UI,
+            // lỗi thì chỉ ghi hint — vẫn nhập tay được). Cache hiện trước.
+            Loaded += (s, e) =>
+            {
+                if (_autoLoadTried) return;
+                _autoLoadTried = true;
+                if (!string.IsNullOrWhiteSpace(_baseUrl.Text))
+                    FireAndObserve(LoadModelsAsync(false, true));
+            };
         }
 
         private void OnWindowClosed(object sender, EventArgs e)
@@ -96,7 +120,7 @@ namespace VibeLor.VS2022
             _saveBtn.IsDefault = true;
             _saveBtn.Margin = new Thickness(0, 0, 0, 4);
             _testBtn.Click += (s, e) => FireAndObserve(TestAsync());
-            _modelsBtn.Click += (s, e) => FireAndObserve(LoadModelsAsync());
+            _modelsBtn.Click += (s, e) => FireAndObserve(LoadModelsAsync(true, false));
             cancel.Click += (s, e) => { DialogResult = false; Close(); };
             _saveBtn.Click += OnSaveClick;
             buttons.Children.Add(_testBtn);
@@ -118,7 +142,50 @@ namespace VibeLor.VS2022
 
             // ----- Thẻ 1: API -----
             var api = Section(panel, "API", "Chỉ gọi Base URL bạn nhập — gateway nội bộ, DashScope, OpenRouter, OpenAI…");
+            api.Children.Add(Label("Nhà cung cấp (preset)"));
+            var presetLabels = new string[ApiClient.Presets.Count];
+            int presetSelected = ApiClient.Presets.Count - 1;
+            for (int i = 0; i < ApiClient.Presets.Count; i++)
+            {
+                presetLabels[i] = ApiClient.Presets[i].Label;
+                if (ApiClient.Presets[i].BaseUrl.Length > 0 &&
+                    string.Equals(ApiClient.NormalizeBaseUrl(ApiClient.Presets[i].BaseUrl),
+                        ApiClient.NormalizeBaseUrl(_s.BaseUrl), StringComparison.OrdinalIgnoreCase))
+                    presetSelected = i;
+            }
+            _preset = Theme.Combo(presetLabels, presetSelected, 320);
+            _preset.HorizontalAlignment = HorizontalAlignment.Left;
+            _preset.ToolTip = "Chọn preset để điền sẵn Base URL; gateway nội bộ thì chọn Tùy chỉnh rồi tự dán URL";
+            api.Children.Add(_preset);
+            _presetHint = Theme.Text(ApiClient.Presets[presetSelected].Note, 11.5, false, true);
+            _presetHint.Margin = new Thickness(0, 4, 0, 0);
+            api.Children.Add(_presetHint);
+            _preset.SelectionChanged += (s2, e2) =>
+            {
+                if (_syncingPreset || _preset.SelectedIndex < 0) return;
+                var preset = ApiClient.Presets[_preset.SelectedIndex];
+                _presetHint.Text = preset.Note;
+                if (preset.BaseUrl.Length > 0)
+                {
+                    _baseUrl.Text = preset.BaseUrl;
+                    MaybeAutoLoadModels();
+                }
+            };
             _baseUrl = Field(api, "Base URL", _s.BaseUrl, "Ví dụ https://gateway-noi-bo/v1");
+            _baseUrl.TextChanged += (s2, e2) =>
+            {
+                // Gõ URL khớp preset nào thì preset tự nhảy theo, không khớp = Tùy chỉnh.
+                if (_preset == null) return;
+                int match = ApiClient.Presets.Count - 1;
+                for (int i = 0; i < ApiClient.Presets.Count; i++)
+                    if (ApiClient.Presets[i].BaseUrl.Length > 0 &&
+                        string.Equals(ApiClient.NormalizeBaseUrl(ApiClient.Presets[i].BaseUrl),
+                            ApiClient.NormalizeBaseUrl(_baseUrl.Text), StringComparison.OrdinalIgnoreCase))
+                        match = i;
+                _syncingPreset = true;
+                try { _preset.SelectedIndex = match; _presetHint.Text = ApiClient.Presets[match].Note; }
+                finally { _syncingPreset = false; }
+            };
             api.Children.Add(Label("API key"));
             _apiKey = Theme.Password();
             _apiKey.Password = _s.ApiKey ?? "";
@@ -145,7 +212,11 @@ namespace VibeLor.VS2022
                 _apiKey.Focus();
             };
             api.Children.Add(_showKey);
-            _model = Field(api, "Model", _s.Model, "Ví dụ qwen3.8-flash — bấm Tải model để xem gateway có gì");
+            BuildModelPicker(api);
+            // Đổi Base URL/key xong (rời ô) thì tự tải lại list model cho gateway mới.
+            _baseUrl.LostFocus += (s, e) => MaybeAutoLoadModels();
+            _apiKey.LostFocus += (s, e) => MaybeAutoLoadModels();
+            _apiKeyVisible.LostFocus += (s, e) => MaybeAutoLoadModels();
             api.Children.Add(Label("Reasoning effort"));
             _reasoning = Theme.Combo(new[] { "low", "medium", "high", "(không gửi)" },
                 _s.ReasoningEffort == "low" ? 0 : _s.ReasoningEffort == "high" ? 2
@@ -162,6 +233,8 @@ namespace VibeLor.VS2022
             _context = GridField(grid, 0, 2, "Context window (token)", _s.ContextWindow.ToString(CultureInfo.InvariantCulture));
             _temperature = GridField(grid, 1, 0, "Temperature", _s.Temperature.ToString("0.00", CultureInfo.InvariantCulture));
             _maxSteps = GridField(grid, 1, 2, "Số bước agent tối đa", _s.MaxAgentSteps.ToString(CultureInfo.InvariantCulture));
+            _firstByteTimeout = GridField(grid, 2, 0, "Timeout chờ phản hồi (giây)", _s.FirstByteTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
+            _idleTimeout = GridField(grid, 2, 2, "Timeout im lặng stream (giây)", _s.StreamIdleTimeoutSeconds.ToString(CultureInfo.InvariantCulture));
             api.Children.Add(grid);
             _nativeTools = Theme.Check(
                 "Native tool-calling (tắt nếu gateway/model không hỗ trợ tools — tự dùng JSON fallback)",
@@ -173,8 +246,21 @@ namespace VibeLor.VS2022
             rights.Children.Add(Label("Chế độ duyệt"));
             _approval = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
                 Math.Max(0, Math.Min(3, (int)_s.Approval)), 160);
-            _approval.HorizontalAlignment = HorizontalAlignment.Left;
-            rights.Children.Add(_approval);
+            var pillRow = new WrapPanel();
+            _approvalPills = new Button[4];
+            string[] pillLabels = { "Ask — hỏi trước", "AutoEdit — tự sửa", "FullAuto — tự hết", "Custom — tick tay" };
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                var pill = Theme.Button(pillLabels[i]);
+                pill.Margin = new Thickness(0, 0, 6, 6);
+                pill.Padding = new Thickness(11, 5, 11, 6);
+                pill.Click += (s2, e2) => { _approval.SelectedIndex = idx; RefreshApprovalPills(); };
+                _approvalPills[i] = pill;
+                pillRow.Children.Add(pill);
+            }
+            rights.Children.Add(pillRow);
+            RefreshApprovalPills();
             var approvalHint = Theme.Hint("Ask = hỏi trước mọi thay đổi · AutoEdit = tự sửa/tạo file · FullAuto = tự làm hết (cân nhắc kỹ) · Custom = tick từng loại bên dưới. Loại nào không tick, agent phải hỏi confirm trước từng thay đổi loại đó.");
             approvalHint.Margin = new Thickness(0, 6, 0, 0);
             rights.Children.Add(approvalHint);
@@ -213,6 +299,7 @@ namespace VibeLor.VS2022
                     _autoBuildTest.IsChecked = tmp.AutoApproveBuildTest;
                 }
                 finally { _syncingApproval = false; }
+                RefreshApprovalPills();
             };
             _inline = Theme.Check("Gợi ý code inline khi gõ (kiểu Copilot, Tab nhận / Esc bỏ — tốn token, mặc định tắt)",
                 _s.InlineCompletion);
@@ -238,6 +325,26 @@ namespace VibeLor.VS2022
                 12, false, true);
             note.Margin = new Thickness(0, 10, 0, 0);
             net.Children.Add(note);
+            var resetBtn = Theme.Button("Khôi phục mặc định (giữ Base URL / key / model)");
+            resetBtn.HorizontalAlignment = HorizontalAlignment.Left;
+            resetBtn.Margin = new Thickness(0, 12, 0, 0);
+            resetBtn.Click += (s2, e2) =>
+            {
+                var d = new AiSettings();
+                _reasoning.SelectedIndex = 1;
+                _maxTokens.Text = d.MaxOutputTokens.ToString(CultureInfo.InvariantCulture);
+                _context.Text = d.ContextWindow.ToString(CultureInfo.InvariantCulture);
+                _temperature.Text = d.Temperature.ToString("0.00", CultureInfo.InvariantCulture);
+                _maxSteps.Text = d.MaxAgentSteps.ToString(CultureInfo.InvariantCulture);
+                _firstByteTimeout.Text = d.FirstByteTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+                _idleTimeout.Text = d.StreamIdleTimeoutSeconds.ToString(CultureInfo.InvariantCulture);
+                _nativeTools.IsChecked = true;
+                _inline.IsChecked = false;
+                _showOnStartup.IsChecked = true;
+                _proxyMode.SelectedIndex = 0;
+                SetStatus("Đã khôi phục mặc định cho các mục kỹ thuật — bấm Lưu để áp dụng.", false);
+            };
+            net.Children.Add(resetBtn);
 
             Content = root;
         }
@@ -292,6 +399,141 @@ namespace VibeLor.VS2022
             return tb;
         }
 
+        /// <summary>Ô Model: nhập tay được + nút xổ list model của gateway để bấm
+        /// chọn (có ô tìm kiếm, ẩn model embedding/tts... trừ khi tick Hiện tất cả).
+        /// Trước 1.2.16 chỉ có textbox, nút Tải model đổ danh sách vào dòng trạng
+        /// thái bị cắt — user phải tự gõ tên model.</summary>
+        private void BuildModelPicker(StackPanel api)
+        {
+            api.Children.Add(Label("Model"));
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _model = Theme.Input();
+            _model.Text = _s.Model ?? "";
+            _model.ToolTip = "Tên model gửi cho gateway. Bấm Chọn để xổ list model, hoặc gõ tay.";
+            Grid.SetColumn(_model, 0);
+            row.Children.Add(_model);
+            var pickBtn = Theme.Button("Chọn ▾");
+            pickBtn.Margin = new Thickness(6, 0, 0, 0);
+            pickBtn.ToolTip = "Xổ danh sách model gateway trả về để bấm chọn";
+            pickBtn.Click += (s, e) =>
+            {
+                if (_modelPanel.Visibility == Visibility.Visible)
+                {
+                    _modelPanel.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                _modelPanel.Visibility = Visibility.Visible;
+                if (_allModels.Count == 0) FireAndObserve(LoadModelsAsync(true, false));
+                else { RefreshModelList(); _modelSearch.Focus(); }
+            };
+            Grid.SetColumn(pickBtn, 1);
+            row.Children.Add(pickBtn);
+            api.Children.Add(row);
+
+            _modelHint = Theme.Text("", 11.5, false, true);
+            _modelHint.Margin = new Thickness(0, 4, 0, 0);
+            api.Children.Add(_modelHint);
+
+            _modelPanel = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Background = Theme.SurfaceAltBrush,
+                BorderBrush = Theme.BorderSoftBrush,
+                Padding = new Thickness(8),
+                Margin = new Thickness(0, 6, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var panelStack = new StackPanel();
+            _modelSearch = Theme.Input();
+            _modelSearch.ToolTip = "Gõ để lọc model theo tên";
+            _modelSearch.TextChanged += (s, e) => RefreshModelList();
+            _modelSearch.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Escape)
+                { _modelPanel.Visibility = Visibility.Collapsed; e.Handled = true; }
+                else if (e.Key == System.Windows.Input.Key.Enter && _modelListBox.Items.Count > 0)
+                { PickModel((string)_modelListBox.Items[0]); e.Handled = true; }
+            };
+            panelStack.Children.Add(_modelSearch);
+            _modelListBox = Theme.StyledListBox();
+            _modelListBox.MaxHeight = 220;
+            _modelListBox.Margin = new Thickness(0, 6, 0, 0);
+            _modelListBox.MouseDoubleClick += (s, e) =>
+            {
+                if (_modelListBox.SelectedItem is string m) PickModel(m);
+            };
+            _modelListBox.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == System.Windows.Input.Key.Enter && _modelListBox.SelectedItem is string m)
+                { PickModel(m); e.Handled = true; }
+                else if (e.Key == System.Windows.Input.Key.Escape)
+                { _modelPanel.Visibility = Visibility.Collapsed; e.Handled = true; }
+            };
+            // Bấm 1 lần là chọn luôn (list này chỉ để chọn, không cần nhấp đúp).
+            _modelListBox.SelectionChanged += (s, e) =>
+            {
+                if (_modelPanel.Visibility == Visibility.Visible &&
+                    _modelListBox.SelectedItem is string m &&
+                    !string.Equals(m, _model.Text.Trim(), StringComparison.Ordinal))
+                    PickModel(m);
+            };
+            panelStack.Children.Add(_modelListBox);
+            _modelShowAll = Theme.Check("Hiện tất cả (kể cả embedding / whisper / tts / ảnh…)", false);
+            _modelShowAll.Margin = new Thickness(0, 6, 0, 0);
+            _modelShowAll.Checked += (s, e) => RefreshModelList();
+            _modelShowAll.Unchecked += (s, e) => RefreshModelList();
+            panelStack.Children.Add(_modelShowAll);
+            _modelPanel.Child = panelStack;
+            api.Children.Add(_modelPanel);
+
+            // Cache lần trước hiện ngay, chưa cần chờ mạng.
+            if (_s.CachedModels != null && _s.CachedModels.Count > 0 &&
+                string.Equals(ApiClient.NormalizeBaseUrl(_s.CachedModelsBaseUrl),
+                    ApiClient.NormalizeBaseUrl(_s.BaseUrl), StringComparison.OrdinalIgnoreCase))
+            {
+                _allModels = new List<string>(_s.CachedModels);
+                _loadedForBaseUrl = ApiClient.NormalizeBaseUrl(_s.BaseUrl);
+                _modelHint.Text = "Đã có " + _allModels.Count + " model (cache) — bấm Chọn để chọn, đang tải lại bản mới…";
+            }
+            else
+                _modelHint.Text = "Bấm Chọn để tải list model từ gateway rồi bấm chọn; gateway chặn /models thì gõ tay tên model.";
+        }
+
+        private void PickModel(string model)
+        {
+            if (string.IsNullOrWhiteSpace(model)) return;
+            _model.Text = model.Trim();
+            _modelPanel.Visibility = Visibility.Collapsed;
+            _modelHint.Text = "Đã chọn model: " + _model.Text;
+            _model.Focus();
+            _model.CaretIndex = _model.Text.Length;
+        }
+
+        private void RefreshModelList()
+        {
+            if (_modelListBox == null) return;
+            var visible = _modelShowAll != null && _modelShowAll.IsChecked == true
+                ? _allModels
+                : ApiClient.FilterChatModels(_allModels, _model.Text.Trim());
+            visible = ApiClient.FilterModels(visible, _modelSearch != null ? _modelSearch.Text : "");
+            _modelListBox.Items.Clear();
+            foreach (var m in visible) _modelListBox.Items.Add(m);
+            if (visible.Count == 0 && _allModels.Count > 0)
+                _modelHint.Text = "Không có model nào khớp từ khóa lọc.";
+        }
+
+        private void MaybeAutoLoadModels()
+        {
+            string baseUrl = ApiClient.NormalizeBaseUrl(_baseUrl.Text);
+            if (baseUrl.Length == 0) return;
+            if (string.Equals(baseUrl, _loadedForBaseUrl, StringComparison.OrdinalIgnoreCase) &&
+                _allModels.Count > 0) return;
+            FireAndObserve(LoadModelsAsync(false, true));
+        }
+
         private void SetStatus(string text, bool isError)
         {
             _status.Text = text;
@@ -338,6 +580,22 @@ namespace VibeLor.VS2022
             _syncingApproval = true;
             try { _approval.SelectedIndex = (int)ApprovalMode.Custom; }
             finally { _syncingApproval = false; }
+            RefreshApprovalPills();
+        }
+
+        private void RefreshApprovalPills()
+        {
+            if (_approvalPills == null || _approval == null) return;
+            for (int i = 0; i < _approvalPills.Length; i++)
+            {
+                bool selected = i == _approval.SelectedIndex;
+                _approvalPills[i].Background = selected ? Theme.AccentGradient : Theme.SurfaceAltBrush;
+                if (selected) _approvalPills[i].Foreground = System.Windows.Media.Brushes.White;
+                else Theme.Fg(_approvalPills[i],
+                    Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+                _approvalPills[i].BorderBrush = selected ? Theme.AccentDark : Theme.BorderSoftBrush;
+                _approvalPills[i].FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
+            }
         }
 
         private AiSettings BuildDraft()
@@ -360,6 +618,8 @@ namespace VibeLor.VS2022
                 ContextWindow = _s.ContextWindow,
                 Temperature = _s.Temperature,
                 MaxAgentSteps = _s.MaxAgentSteps,
+                FirstByteTimeoutSeconds = _s.FirstByteTimeoutSeconds,
+                StreamIdleTimeoutSeconds = _s.StreamIdleTimeoutSeconds,
                 NativeToolCalling = _nativeTools.IsChecked == true,
                 Approval = (ApprovalMode)Math.Max(0, Math.Min(3, _approval.SelectedIndex)),
                 AutoApproveEditFile = _autoEdit.IsChecked == true,
@@ -376,7 +636,9 @@ namespace VibeLor.VS2022
                 ProxyUrl = _proxyUrl.Text.Trim(),
                 ExtraHeadersJson = _extraHeaders.Text.Trim(),
                 SkillsFolder = _skillsFolder.Text.Trim(),
-                Language = _s.Language
+                Language = _s.Language,
+                CachedModels = new List<string>(_allModels),
+                CachedModelsBaseUrl = _loadedForBaseUrl
             };
 
             int n;
@@ -390,6 +652,10 @@ namespace VibeLor.VS2022
                 draft.Temperature = Math.Max(0, Math.Min(2, d));
             if (int.TryParse(_maxSteps.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
                 draft.MaxAgentSteps = Math.Max(1, Math.Min(200, n));
+            if (int.TryParse(_firstByteTimeout.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                draft.FirstByteTimeoutSeconds = Math.Max(15, Math.Min(1800, n));
+            if (int.TryParse(_idleTimeout.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+                draft.StreamIdleTimeoutSeconds = Math.Max(15, Math.Min(1800, n));
             return draft;
         }
 
@@ -404,6 +670,8 @@ namespace VibeLor.VS2022
             _s.ContextWindow = draft.ContextWindow;
             _s.Temperature = draft.Temperature;
             _s.MaxAgentSteps = draft.MaxAgentSteps;
+            _s.FirstByteTimeoutSeconds = draft.FirstByteTimeoutSeconds;
+            _s.StreamIdleTimeoutSeconds = draft.StreamIdleTimeoutSeconds;
             _s.NativeToolCalling = draft.NativeToolCalling;
             _s.Approval = draft.Approval;
             _s.AutoApproveEditFile = draft.AutoApproveEditFile;
@@ -417,6 +685,8 @@ namespace VibeLor.VS2022
             _s.ProxyUrl = draft.ProxyUrl;
             _s.ExtraHeadersJson = draft.ExtraHeadersJson;
             _s.SkillsFolder = draft.SkillsFolder;
+            _s.CachedModels = draft.CachedModels;
+            _s.CachedModelsBaseUrl = draft.CachedModelsBaseUrl;
         }
 
         private bool ValidateInputs(out string error)
@@ -428,6 +698,8 @@ namespace VibeLor.VS2022
             if (baseUrl.Length > 0 && (!Uri.TryCreate(baseUrl, UriKind.Absolute, out uri) ||
                 (uri.Scheme != "http" && uri.Scheme != "https")))
             { error = "Lỗi: Base URL phải là http:// hoặc https:// hợp lệ."; return false; }
+            if (baseUrl.Length > 0 && string.IsNullOrWhiteSpace(_model.Text))
+            { error = "Lỗi: chưa chọn model — bấm Chọn để xổ list model của gateway, hoặc gõ tay tên model."; return false; }
             if (_proxyMode.SelectedIndex == 1)
             {
                 string proxy = (_proxyUrl.Text ?? "").Trim();
@@ -489,6 +761,7 @@ namespace VibeLor.VS2022
                 {
                     _testedResolvedBaseUrl = draft.ResolvedBaseUrl;
                     SetStatus(result, false);
+                    FireAndObserve(LoadModelsAsync(false, true));
                 }
             }
             catch (OperationCanceledException) { }
@@ -503,16 +776,25 @@ namespace VibeLor.VS2022
             }
         }
 
-        private async Task LoadModelsAsync()
+        /// <summary>Tải list model từ gateway rồi nạp vào hộp chọn (không đổ
+        /// danh sách vào dòng trạng thái nữa). silent = tự tải khi mở/đổi
+        /// Base URL: lỗi chỉ ghi hint, không hiện lỗi đỏ làm user tưởng hỏng.</summary>
+        private async Task LoadModelsAsync(bool openPanel, bool silent)
         {
             string err;
-            if (!ValidateInputs(out err)) { SetStatus(err, true); return; }
+            if (!ValidateInputs(out err)) { if (!silent) SetStatus(err, true); return; }
+            if (string.IsNullOrWhiteSpace(_baseUrl.Text))
+            {
+                if (!silent) SetStatus("Nhập Base URL trước rồi bấm Tải model.", true);
+                return;
+            }
             CancelPendingOp();
             var cts = new CancellationTokenSource();
             _opCts = cts;
             var draft = BuildDraft();
             SetBusy(true);
-            SetStatus("Đang tải danh sách model…", false);
+            if (!silent) SetStatus("Đang tải danh sách model…", false);
+            _modelHint.Text = "Đang tải danh sách model từ gateway…";
             try
             {
                 var client = new ApiClient(draft);
@@ -520,16 +802,39 @@ namespace VibeLor.VS2022
                 if (!cts.IsCancellationRequested)
                 {
                     _testedResolvedBaseUrl = draft.ResolvedBaseUrl;
-                    SetStatus(models.Count == 0 ? "Gateway không trả model nào."
-                        : "Model (" + models.Count + "): " + string.Join(", ", models), false);
-                    if (models.Count > 0 && string.IsNullOrWhiteSpace(_model.Text))
-                        _model.Text = models[0];
+                    _allModels = models;
+                    _loadedForBaseUrl = ApiClient.NormalizeBaseUrl(draft.BaseUrl);
+                    RefreshModelList();
+                    if (models.Count == 0)
+                    {
+                        _modelHint.Text = "Gateway không trả model nào — gõ tay tên model ở ô trên.";
+                        if (!silent) SetStatus("Gateway không trả model nào.", false);
+                    }
+                    else
+                    {
+                        _modelHint.Text = "Gateway có " + models.Count + " model — bấm Chọn rồi bấm vào model muốn dùng.";
+                        if (!silent) SetStatus("Đã tải " + models.Count + " model. Bấm vào model trong list để chọn.", false);
+                        if (string.IsNullOrWhiteSpace(_model.Text))
+                        {
+                            var chatModels = ApiClient.FilterChatModels(models, "");
+                            _model.Text = chatModels.Count > 0 ? chatModels[0] : models[0];
+                        }
+                        if (openPanel)
+                        {
+                            _modelPanel.Visibility = Visibility.Visible;
+                            _modelSearch.Focus();
+                        }
+                    }
                 }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                if (!cts.IsCancellationRequested) SetStatus("Lỗi: " + ex.Message, true);
+                if (!cts.IsCancellationRequested)
+                {
+                    _modelHint.Text = "Chưa tải được list model (" + ex.Message + ") — vẫn gõ tay tên model được.";
+                    if (!silent) SetStatus("Lỗi tải model: " + ex.Message, true);
+                }
             }
             finally
             {

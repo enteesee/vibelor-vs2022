@@ -20,5 +20,6 @@ namespace VibeLor.VS2022
         public const int OpenSettings = 0x0105;
         public const int NewChat = 0x0106;
         public const int InlineComplete = 0x0107;
+        public const int CommentSelection = 0x0108;
     }
 }

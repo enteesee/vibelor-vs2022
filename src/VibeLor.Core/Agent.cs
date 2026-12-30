@@ -60,6 +60,7 @@ namespace VibeLor.Core
                 }
             }
 
+            int continuations = 0; // tự nối tiếp khi chạm token đầu ra / trả lời rỗng
             for (int step = 0; step < _s.MaxAgentSteps; step++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -70,12 +71,18 @@ namespace VibeLor.Core
                 await _api.StreamChatAsync(History, _s.NativeToolCalling ? toolDefs : null,
                     _s.MaxOutputTokens, chunk =>
                     {
+                        if (!string.IsNullOrEmpty(chunk.Notice))
+                            onEvent(new AgentEvent { Kind = "system", Text = chunk.Notice });
                         if (!string.IsNullOrEmpty(chunk.Reasoning))
                             onEvent(new AgentEvent { Kind = "reasoning", Text = chunk.Reasoning });
                         if (!string.IsNullOrEmpty(chunk.Text))
                         {
-                            text.Append(chunk.Text);
-                            onEvent(new AgentEvent { Kind = "text", Text = chunk.Text });
+                            // Trần đầu ra mỗi bước: model xả vô hạn thì cắt + báo, không phình RAM/lịch sử
+                            if (text.Length < 200000)
+                            {
+                                text.Append(chunk.Text);
+                                onEvent(new AgentEvent { Kind = "text", Text = chunk.Text });
+                            }
                         }
                         if (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0) calls = chunk.ToolCalls;
                         if (chunk.Usage != null)
@@ -84,6 +91,10 @@ namespace VibeLor.Core
                             TotalUsage.CompletionTokens += chunk.Usage.CompletionTokens;
                             TotalUsage.TotalTokens += chunk.Usage.TotalTokens;
                             onEvent(new AgentEvent { Kind = "usage", Usage = chunk.Usage });
+                            if (_s.ContextWindow > 0 && chunk.Usage.PromptTokens > _s.ContextWindow * 0.85)
+                                onEvent(new AgentEvent { Kind = "system", Text =
+                                    "Ngữ cảnh đã dùng " + chunk.Usage.PromptTokens + "/" + _s.ContextWindow +
+                                    " token (>85%). Lịch sử cũ sẽ tự nén/cắt; nếu model bắt đầu quên, bấm Chat mới." });
                         }
                         if (chunk.FinishReason != null) finish = chunk.FinishReason;
                     }, ct).ConfigureAwait(false);
@@ -110,10 +121,54 @@ namespace VibeLor.Core
 
                 if (calls == null || calls.Count == 0)
                 {
+                    if (finish == "length" && continuations < 2)
+                    {
+                        // Chạm token đầu ra: tự nối tiếp tối đa 2 lần, không chết giữa câu
+                        continuations++;
+                        onEvent(new AgentEvent { Kind = "system", Text =
+                            "Model chạm giới hạn token đầu ra (" + _s.MaxOutputTokens +
+                            "). Đang tự nối tiếp lần " + continuations + "/2 từ đúng chỗ bị cắt…" });
+                        History.Add(new ChatMessage("user",
+                            "Câu trả lời trên bị cắt vì chạm giới hạn token đầu ra. Tiếp tục đúng chỗ bị cắt, " +
+                            "không lặp lại phần đã viết, viết gọn hơn."));
+                        continue;
+                    }
                     if (finish == "length")
-                        onEvent(new AgentEvent { Kind = "error", Text = "Model chạm giới hạn token đầu ra. Tăng Max output tokens trong Cài đặt rồi nhắn 'tiếp tục'." });
+                        onEvent(new AgentEvent { Kind = "error", Text = "Model chạm giới hạn token đầu ra sau 2 lần tự nối tiếp. Tăng Max output tokens trong Cài đặt rồi nhắn 'tiếp tục'." });
+                    else if (text.Length == 0 && continuations < 1)
+                    {
+                        continuations++;
+                        onEvent(new AgentEvent { Kind = "system", Text = "Model trả lời rỗng. Đang tự hỏi lại 1 lần…" });
+                        History.Add(new ChatMessage("user", "Lượt trước bạn trả lời rỗng. Hãy trả lời yêu cầu gốc ngay bây giờ."));
+                        continue;
+                    }
+                    else if (text.Length == 0)
+                        onEvent(new AgentEvent { Kind = "error", Text = "Model trả lời rỗng 2 lần liên tiếp. Kiểm tra model/gateway trong Cài đặt, hoặc đổi model khác." });
                     onEvent(new AgentEvent { Kind = "done" });
                     return;
+                }
+
+                // Tool-call bị cắt arguments (finish=length / JSON hỏng): không chạy tool nửa vời,
+                // trả lỗi rõ cho model để nó gọi lại gọn hơn / chia nhỏ file.
+                bool truncated = false;
+                foreach (var c in calls)
+                {
+                    try { if (!string.IsNullOrWhiteSpace(c.ArgumentsJson)) JObject.Parse(c.ArgumentsJson); }
+                    catch { truncated = true; }
+                }
+                if (truncated)
+                {
+                    onEvent(new AgentEvent { Kind = "system", Text =
+                        "Tool-call bị cắt dở (arguments không trọn JSON" +
+                        (finish == "length" ? ", chạm token đầu ra" : "") +
+                        "). Không chạy tool nửa vời — đang yêu cầu model gọi lại gọn hơn/chia nhỏ." });
+                    foreach (var c in calls)
+                        History.Add(new ChatMessage("tool",
+                            "LỖI: arguments của tool-call bị cắt dở, không chạy. Gọi lại với nội dung ngắn hơn: " +
+                            "sửa file theo từng đoạn nhỏ (edit_file) thay vì ghi cả file dài một lần.")
+                            { ToolCallId = c.Id });
+                    TrimHistory();
+                    continue;
                 }
 
                 Tools.Cancellation = ct;
@@ -233,8 +288,20 @@ namespace VibeLor.Core
 
         private void TrimHistory()
         {
-            // Giữ system + các tin gần nhất trong ~60% context window (ước lượng)
-            int budget = (int)(_s.ContextWindow * 0.6);
+            // Tiết kiệm token: kết quả tool cũ (trừ 8 tin gần nhất) nén còn đầu+cuối,
+            // model vẫn nhớ đã làm gì mà không phải gửi lại hàng chục nghìn ký tự mỗi bước.
+            for (int i = 1; i < History.Count - 8; i++)
+            {
+                var m = History[i];
+                if (m.Role == "tool" && m.Content != null && m.Content.Length > 4000)
+                    m.Content = m.Content.Substring(0, 1500) +
+                        "\n…(kết quả tool cũ đã nén để tiết kiệm token)…\n" +
+                        m.Content.Substring(m.Content.Length - 1000);
+            }
+            // Ngân sách lịch sử = context - dự trữ đầu ra - dự trữ tool/system.
+            // Trần 60% context để mỗi bước không gửi lại quá nhiều token vô ích.
+            int budget = Math.Min((int)(_s.ContextWindow * 0.6),
+                Math.Max(8000, _s.ContextWindow - _s.MaxOutputTokens - 8000));
             int total = 0;
             foreach (var m in History) total += EstimateMessage(m);
             while (total > budget && History.Count > 4)

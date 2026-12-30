@@ -14,8 +14,22 @@ namespace VibeLor.VS2022
     internal class ApprovalDialog : Window
     {
         public bool Approved { get; private set; }
+        public bool AlwaysApprove { get; private set; }
 
-        public ApprovalDialog(string toolName, string description, FileChange change)
+        private static string KindLabel(ChangeKind kind)
+        {
+            switch (kind)
+            {
+                case ChangeKind.EditFile: return "Sửa file";
+                case ChangeKind.CreateFile: return "Tạo file";
+                case ChangeKind.DeleteFile: return "Xóa file";
+                case ChangeKind.Terminal: return "Chạy lệnh";
+                case ChangeKind.BuildTest: return "Build / test";
+                default: return "Thay đổi";
+            }
+        }
+
+        public ApprovalDialog(string toolName, string description, FileChange change, ChangeKind kind)
         {
             bool isDelete = change != null && change.Deleted;
             bool hasDiff = change != null && !string.IsNullOrEmpty(change.Diff);
@@ -32,6 +46,8 @@ namespace VibeLor.VS2022
 
             // Header: Grid 2 cột (* + Auto) để mô tả dài tự xuống dòng, không đẩy chip tool ra khỏi khung
             var header = new StackPanel { Margin = new Thickness(2, 0, 0, 10) };
+            header.Children.Add(Theme.RoleHeader("AI cần xác nhận — " + KindLabel(kind),
+                kind == ChangeKind.DeleteFile || kind == ChangeKind.Terminal ? Theme.Danger : Theme.AccentGradient));
             var titleRow = new Grid();
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -101,7 +117,12 @@ namespace VibeLor.VS2022
             root.Children.Add(header);
 
             // Footer: gợi ý phím + nút
-            var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var footer = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var always = Theme.Check(
+                "Tự duyệt loại này từ nay (" + KindLabel(kind) + ") — đổi lại trong Cài đặt > Quyền agent", false);
+            always.Margin = new Thickness(2, 0, 0, 10);
+            footer.Children.Add(always);
+            var footerRow = new DockPanel();
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             bool dangerous = isDelete || toolName == "run_terminal";
             var reject = Theme.Button("Từ chối");
@@ -111,16 +132,19 @@ namespace VibeLor.VS2022
             accept.IsDefault = !dangerous;
             accept.Margin = new Thickness(0);
             if (isDelete) { accept.Background = Theme.Danger; accept.BorderBrush = Theme.Danger; }
+            reject.Padding = new Thickness(16, 7, 16, 8);
+            accept.Padding = new Thickness(18, 7, 18, 8);
             reject.Click += (s, e) => { Approved = false; Close(); };
-            accept.Click += (s, e) => { Approved = true; Close(); };
+            accept.Click += (s, e) => { Approved = true; AlwaysApprove = always.IsChecked == true; Close(); };
             buttons.Children.Add(reject);
             buttons.Children.Add(accept);
             DockPanel.SetDock(buttons, Dock.Right);
-            footer.Children.Add(buttons);
+            footerRow.Children.Add(buttons);
             var keys = Theme.Text(dangerous ? "Bấm nút để xác nhận · Enter/Esc = từ chối" : "Enter = áp dụng · Esc = từ chối", 11.5, false, true);
             keys.VerticalAlignment = VerticalAlignment.Center;
             keys.Margin = new Thickness(0, 0, 10, 0);
-            footer.Children.Add(keys);
+            footerRow.Children.Add(keys);
+            footer.Children.Add(footerRow);
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
@@ -141,6 +165,8 @@ namespace VibeLor.VS2022
             var card = Theme.Card();
             card.Margin = new Thickness(0);
             card.Padding = new Thickness(0);
+            card.Background = Theme.CodeBrush;
+            card.CornerRadius = new CornerRadius(10);
             card.ContextMenu = Theme.CopyMenu(() => body);
             card.Child = new ScrollViewer
             {
@@ -152,9 +178,9 @@ namespace VibeLor.VS2022
             Content = root;
         }
 
-        public static bool Ask(string toolName, string description, FileChange change)
+        public static ApprovalDialog Ask(string toolName, string description, FileChange change, ChangeKind kind)
         {
-            var dlg = new ApprovalDialog(toolName, description, change);
+            var dlg = new ApprovalDialog(toolName, description, change, kind);
             var owner = Application.Current != null ? Application.Current.MainWindow : null;
             if (owner != null && owner.IsLoaded)
             {
@@ -162,21 +188,50 @@ namespace VibeLor.VS2022
                 dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             }
             dlg.ShowDialog();
-            return dlg.Approved;
+            return dlg;
         }
     }
 
     internal class UiApprovalHandler : IApprovalHandler
     {
-        public bool Approve(string toolName, string description, FileChange change)
+        private readonly AiSettings _settings;
+        private readonly Storage _storage;
+
+        public UiApprovalHandler() { }
+
+        public UiApprovalHandler(AiSettings settings, Storage storage)
         {
+            _settings = settings;
+            _storage = storage;
+        }
+
+        public bool Approve(string toolName, string description, FileChange change, ChangeKind kind)
+        {
+            ApprovalDialog dlg;
             if (ThreadHelper.CheckAccess())
-                return ApprovalDialog.Ask(toolName, description, change);
-            return ThreadHelper.JoinableTaskFactory.Run(async () =>
+                dlg = ApprovalDialog.Ask(toolName, description, change, kind);
+            else
+                dlg = ThreadHelper.JoinableTaskFactory.Run(async () =>
+                {
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    return ApprovalDialog.Ask(toolName, description, change, kind);
+                });
+            // Tick "tự duyệt loại này từ nay": bật tick tương ứng, preset thành
+            // Custom (giữ nguyên các tick khác), lưu settings ngay.
+            if (dlg.Approved && dlg.AlwaysApprove && _settings != null)
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                return ApprovalDialog.Ask(toolName, description, change);
-            });
+                switch (kind)
+                {
+                    case ChangeKind.EditFile: _settings.AutoApproveEditFile = true; break;
+                    case ChangeKind.CreateFile: _settings.AutoApproveCreateFile = true; break;
+                    case ChangeKind.DeleteFile: _settings.AutoApproveDeleteFile = true; break;
+                    case ChangeKind.Terminal: _settings.AutoApproveTerminal = true; break;
+                    case ChangeKind.BuildTest: _settings.AutoApproveBuildTest = true; break;
+                }
+                _settings.Approval = ApprovalMode.Custom;
+                try { if (_storage != null) _storage.SaveSettings(_settings); } catch { }
+            }
+            return dlg.Approved;
         }
     }
 
@@ -203,7 +258,7 @@ namespace VibeLor.VS2022
             var root = new DockPanel { Margin = new Thickness(14, 12, 14, 14) };
 
             var header = new StackPanel { Margin = new Thickness(2, 0, 0, 10) };
-            header.Children.Add(Theme.RoleHeader("AI gợi ý — chọn một phương án", Theme.Accent));
+            header.Children.Add(Theme.RoleHeader("AI gợi ý — chọn một phương án", Theme.AccentGradient));
             header.Children.Add(Theme.Text(question ?? "", 13.5, true));
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
@@ -230,37 +285,59 @@ namespace VibeLor.VS2022
                 var labelRow = new StackPanel { Orientation = Orientation.Horizontal };
                 var num = new Border
                 {
-                    Background = Theme.AccentSoftBg,
-                    BorderBrush = Theme.Accent,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(7, 1, 7, 2),
-                    Margin = new Thickness(0, 0, 8, 0),
+                    Background = Theme.AccentGradient,
+                    CornerRadius = new CornerRadius(10),
+                    Width = 22,
+                    Height = 22,
+                    Margin = new Thickness(0, 0, 9, 0),
                     VerticalAlignment = VerticalAlignment.Top,
                     Child = new TextBlock
                     {
                         Text = (i + 1).ToString(),
                         FontFamily = Theme.UiFont,
                         FontSize = 11.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = Theme.Accent
+                        FontWeight = FontWeights.Bold,
+                        Foreground = System.Windows.Media.Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center
                     }
                 };
                 labelRow.Children.Add(num);
-                var label = Theme.Text(opt.Label ?? "", 12.5, true);
+                var label = Theme.Text(opt.Label ?? "", 13, true);
                 label.VerticalAlignment = VerticalAlignment.Center;
                 labelRow.Children.Add(label);
+                if ((opt.Label ?? "").IndexOf("khuyến nghị", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    labelRow.Children.Add(new Border
+                    {
+                        Background = Theme.AccentSoftBg,
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(7, 1, 7, 2),
+                        Margin = new Thickness(8, 0, 0, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock
+                        {
+                            Text = "Khuyến nghị",
+                            FontFamily = Theme.UiFont,
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = Theme.Accent
+                        }
+                    });
+                }
                 content.Children.Add(labelRow);
                 if (!string.IsNullOrEmpty(opt.Description))
                 {
                     var desc = Theme.Text(opt.Description, 11.5, false, true);
-                    desc.Margin = new Thickness(32, 3, 0, 0);
+                    desc.Margin = new Thickness(31, 3, 0, 0);
                     content.Children.Add(desc);
                 }
                 var btn = Theme.Button("");
                 btn.Content = content;
+                btn.Background = Theme.SurfaceBrush;
+                btn.BorderBrush = Theme.BorderSoftBrush;
                 btn.HorizontalContentAlignment = HorizontalAlignment.Left;
-                btn.Padding = new Thickness(10, 8, 10, 9);
+                btn.Padding = new Thickness(12, 10, 12, 11);
                 btn.Margin = new Thickness(0, 0, 0, 8);
                 btn.Click += (s2, e) => { Selected = opt; Close(); };
                 list.Children.Add(btn);

@@ -20,6 +20,10 @@ namespace VibeLor.Core
         public string ReasoningEffort = "medium"; // low|medium|high|"" (không gửi)
         public int MaxOutputTokens = 16384;
         public int ContextWindow = 250000;
+        // Chống AI chết đột ngột: chờ header quá lâu / stream im lặng quá lâu thì báo rõ
+        // giai đoạn + đã nhận được gì, thay vì treo tới timeout tổng rồi tắt không lời.
+        public int FirstByteTimeoutSeconds = 120;
+        public int StreamIdleTimeoutSeconds = 120;
         public double Temperature = 0.2;
         public ApprovalMode Approval = ApprovalMode.Ask;
         // Auto-approve từng loại thay đổi (tick trong Cài đặt > Quyền agent).
@@ -71,6 +75,39 @@ namespace VibeLor.Core
         public int MaxAgentSteps = 40;
         public string SkillsFolder = "";
         public bool NativeToolCalling = true;
+        // Cache danh sách model của gateway lần tải gần nhất (gợi ý Gemini Neon
+        // 30/12/2026): mở VS/Cài đặt là có list chọn ngay, không chờ mạng;
+        // tải lại khi mở dropdown hoặc đổi Base URL/key. Chỉ tên model + Base URL,
+        // không chứa key. Settings cũ thiếu field vẫn mặc định rỗng.
+        public List<string> CachedModels = new List<string>();
+        public string CachedModelsBaseUrl = "";
+    }
+
+    /// <summary>Lệnh tắt gõ trong ô chat kiểu Cline: /fix, /test, /review,
+    /// /explain, /comment (+ phần mô tả phía sau). Không khớp lệnh nào thì
+    /// trả nguyên văn.</summary>
+    public static class PromptShortcuts
+    {
+        private static readonly Dictionary<string, string> Map = new Dictionary<string, string>
+        {
+            { "/fix", "Tìm và sửa lỗi: đọc ngữ cảnh trước, sửa tối thiểu, build/test kiểm chứng." },
+            { "/test", "Viết unit test theo framework sẵn có của solution, chạy test kiểm chứng." },
+            { "/review", "Review code: chỉ ra lỗi, rủi ro và điểm cần sửa, xếp theo mức nghiêm trọng." },
+            { "/explain", "Giải thích ngắn gọn vai trò, luồng chạy và điểm cần chú ý." },
+            { "/comment", "Viết chú thích (comment/doc comment) bằng tiếng Việt: giải thích ý định/lý do, không lặp lại code, không đổi logic, áp dụng trực tiếp vào file và build kiểm chứng." },
+        };
+
+        public static string Expand(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return text;
+            string trimmed = text.TrimStart();
+            int sp = trimmed.IndexOfAny(new[] { ' ', '\t', '\n', '\r' });
+            string head = (sp < 0 ? trimmed : trimmed.Substring(0, sp)).ToLowerInvariant();
+            string instruction;
+            if (!Map.TryGetValue(head, out instruction)) return text;
+            string rest = sp < 0 ? "" : trimmed.Substring(sp + 1).Trim();
+            return rest.Length == 0 ? instruction : instruction + "\n" + rest;
+        }
     }
 
     public class ChatMessage
@@ -129,7 +166,7 @@ namespace VibeLor.Core
     public interface IApprovalHandler
     {
         // Trả true nếu được phép thực thi. change != null khi sửa file (kèm diff).
-        bool Approve(string toolName, string description, FileChange change);
+        bool Approve(string toolName, string description, FileChange change, ChangeKind kind);
     }
 
     /// Một phương án AI gợi ý để người dùng chọn (kiểu ask_followup_question của Cline).

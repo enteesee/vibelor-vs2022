@@ -23,10 +23,13 @@ DANGER = (229, 72, 77)        # #E5484D (Theme.Danger)
 WARNING = (212, 148, 26)      # #D4941A (Theme.Warning)
 WHITE = (255, 255, 255)
 
-DARK = dict(bg=(37, 37, 38), card=(37, 37, 38), border=(63, 63, 70),
-            text=(241, 241, 241), muted=(173, 173, 173), input=(30, 30, 30))
-LIGHT = dict(bg=(245, 245, 245), card=(245, 245, 245), border=(204, 206, 219),
-             text=(30, 30, 30), muted=(104, 104, 104), input=(255, 255, 255))
+DARK = dict(bg=(37, 37, 38), card=(45, 45, 48), border=(69, 69, 74),
+            text=(241, 241, 241), muted=(168, 168, 173), input=(58, 58, 62),
+            code=(30, 30, 34))
+LIGHT = dict(bg=(245, 245, 245), card=(252, 252, 252), border=(205, 205, 208),
+             text=(30, 30, 30), muted=(110, 110, 115), input=(238, 238, 240),
+             code=(238, 238, 240))
+ACCENT2 = (109, 92, 246)  # đầu gradient logo/nút chính
 
 CAPTION = "Ảnh minh họa dựng lại từ code UI — không phải screenshot Visual Studio thật."
 
@@ -83,8 +86,8 @@ class Canvas:
         print(path, self.img.size)
 
 
-def logo(c, x, y, size=26):
-    c.rr(x, y, size, size, 7, fill=ACCENT)
+def logo(c, x, y, size=28):
+    c.rr(x, y, size, size, 8, fill=blend(ACCENT2, ACCENT, 0.45))
     w = c.tw("V", size * 0.56, bold=True)
     c.text(x + (size - w) / 2, y + size * 0.16, "V", size * 0.56, WHITE, bold=True)
 
@@ -103,13 +106,13 @@ def button(c, x, y, label, primary=False, danger=False, ghost=False, pad=12, dis
     elif ghost:
         c.text(x + 7, y + 4, label, sz, blend(c.t["text"], c.t["bg"], 0.92 * alpha))
     else:
-        c.rr(x, y, w, h, 6, fill=c.t["bg"], outline=DANGER if danger else c.t["border"])
+        c.rr(x, y, w, h, 8, fill=c.t["input"], outline=DANGER if danger else c.t["border"])
         c.text(x + pad, y + 5, label, sz, DANGER if danger else c.t["text"])
     return w
 
 
 def combo(c, x, y, label, w=84):
-    c.rr(x, y, w, 26, 5, fill=c.t["bg"], outline=c.t["border"])
+    c.rr(x, y, w, 26, 6, fill=c.t["input"], outline=c.t["border"])
     c.text(x + 8, y + 5, label, 12)
     c.text(x + w - 16, y + 6, "▾", 10.5, c.t["muted"], glyph=True)
     return w
@@ -122,127 +125,150 @@ def card(c, x, y, w, h, bar=None, fill=None, outline=None, radius=10):
         c.d.rectangle([(x + 2.5) * S, (y + 1) * S, (x + 4) * S, (y + h - 1) * S], fill=bar)
 
 
-def role(c, x, y, name, dot):
-    c.d.ellipse([x * S, (y + 4) * S, (x + 8) * S, (y + 12) * S], fill=dot)
-    c.text(x + 14, y, name.upper(), 10.5, c.t["muted"], semi=True)
+def badge(c, x, y, label, fg=ACCENT):
+    w = c.tw(label, 9.5, semi=True) + 14
+    c.rr(x, y, w, 17, 8, fill=blend(ACCENT, c.t["card"], 0.16))
+    c.text(x + 7, y + 3, label, 9.5, fg, semi=True)
+    return w
+
+
+def role(c, x, y, name, dot, badge_label=None):
+    c.rr(x, y, 20, 20, 6, fill=blend(ACCENT2, ACCENT, 0.45) if dot == ACCENT else dot)
+    iw = c.tw(name[:1], 11, bold=True)
+    c.text(x + (20 - iw) / 2, y + 3, name[:1], 11, WHITE, bold=True)
+    nw = c.text(x + 27, y + 2, name, 12, semi=True)
+    if badge_label:
+        badge(c, x + 27 + nw + 8, y + 2, badge_label)
 
 
 def header(c, w, caption, token=True):
-    # Hàng 1: logo + tên + model/gateway (có ellipsis nếu dài)
-    logo(c, 10, 8)
-    c.text(44, 6, "VibeLor", 14, semi=True)
-    c.text(44, 26, caption, 11, c.t["muted"])
-    # Hàng 2: nút tác vụ WrapPanel nhất quán (GhostButton)
-    labels = ["Lịch sử", "Checkpoint", "Undo", "Chat mới", "Cài đặt"]
-    x, y = 6, 44
+    logo(c, 12, 10)
+    c.text(49, 8, "VibeLor", 15, semi=True)
+    c.text(49, 29, caption, 11, c.t["muted"])
+    bw = button(c, w - 12 - c.tw("Cài đặt", 12) - 14, 12, "Cài đặt", ghost=True)
+    labels = ["Chat mới", "Lịch sử", "Undo", "Checkpoint"]
+    x, y = 6, 46
     for l in labels:
         x += button(c, x, y, l, ghost=True) + 2
-    # Hàng 3: toolbar WrapPanel (Chế độ + Duyệt + Token)
-    y = 74
-    c.text(10, y + 5, "Chế độ", 11.5, c.t["muted"])
-    combo(c, 52, y, "Agent", 78)
-    c.text(140, y + 5, "Duyệt", 11.5, c.t["muted"])
-    combo(c, 178, y, "Ask", 88)
-    if token:
-        tok = "Token: 8.420 (vào 7.310 · ra 1.110)"
-        c.text(278, y + 5, tok, 11.5, c.t["muted"])
-    c.d.line([10 * S, 108 * S, (w - 10) * S, 108 * S], fill=c.t["border"], width=S)
-    return 116
+    c.d.line([12 * S, 78 * S, (w - 12) * S, 78 * S], fill=c.t["border"], width=S)
+    return 86
 
 
-def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed=""):
-    card(c, 10, y, w - 20, 86)
+def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="Token 8.420 · ~3% context"):
+    card(c, 12, y, w - 24, 104, radius=14)
     if typed:
-        c.wrap(22, y + 12, typed, w - 120, 12.5)
+        c.wrap(24, y + 12, typed, w - 70, 12.5)
     else:
-        c.text(22, y + 12, "Nhập yêu cầu… (@file hoặc @thu-muc để đính kèm)",
-               12.5, blend(c.t["text"], c.t["bg"], 0.45))
-    bw = c.tw("Gửi", 12.5, semi=True) + 28
-    button(c, w - 10 - 12 - bw, y + 32, "Gửi", primary=True, pad=14, disabled=(not typed))
-    c.text(22, y + 62, "Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+Shift+I mở VibeLor",
-           11, c.t["muted"])
-    c.d.ellipse([12 * S, (y + 96) * S, 20 * S, (y + 104) * S], fill=dot)
-    c.text(26, y + 92, status, 11.5, c.t["muted"])
+        c.text(24, y + 12, "Nhập yêu cầu…  (@file đính kèm · /fix /test /comment)",
+               12.5, c.t["muted"])
+    combo(c, 24, y + 48, "qwen3.8-flash", 150)
+    combo(c, 182, y + 48, "Agent", 76)
+    combo(c, 266, y + 48, "Ask", 84)
+    bw = c.tw("Gửi", 12.5, semi=True) + 32
+    button(c, w - 24 - bw, y + 46, "Gửi", primary=True, pad=16, disabled=(not typed))
+    c.text(24, y + 82, "Enter gửi · Shift+Enter xuống dòng · bôi đen code chuột phải > VibeLor",
+           10.5, c.t["muted"])
+    c.d.ellipse([14 * S, (y + 116) * S, 22 * S, (y + 124) * S], fill=dot)
+    c.text(28, y + 112, status, 11.5, c.t["muted"])
+    if token:
+        c.text(w - 14 - c.tw(token, 11), y + 112, token, 11, c.t["muted"])
 
 
-# ---------------- Chat tối: đang làm việc ----------------
+# ---------------- Chat tối: yêu cầu / trả lời+code / hành động ----------------
+def action_card(c, w, y, label, tool, state, state_color, detail=None, stats=None):
+    hh = 64 if detail else 46
+    card(c, 12, y, w - 24, hh, bar=state_color)
+    badge(c, 24, y + 9, "HÀNH ĐỘNG", WARNING)
+    c.text(112, y + 9, label, 12.5, semi=True)
+    tw = c.tw(tool, 11, mono=True) + 14
+    c.rr(w - 24 - tw, y + 8, tw, 19, 9, fill=blend(ACCENT, c.t["card"], 0.14))
+    c.text(w - 24 - tw + 7, y + 11, tool, 11, ACCENT, mono=True)
+    c.text(24, y + 30, state, 11.5, state_color, semi=True)
+    x = 24 + c.tw(state, 11.5, semi=True) + 10
+    if stats:
+        x += c.text(x, y + 30, stats[0], 11.5, SUCCESS, semi=True) + 7
+        x += c.text(x, y + 30, stats[1], 11.5, DANGER, semi=True) + 12
+    if detail:
+        c.text(x, y + 30, "> " + detail, 11.5, c.t["muted"])
+    return y + hh + 8
+
+
 def chat_dark():
-    w, h = 540, 780
+    w, h = 540, 770
     c = Canvas(w, h, DARK)
-    y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 4
-    # thẻ người dùng (phải, accent)
-    msg = "Thêm nút xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"
-    mw = 330
-    card(c, w - 10 - mw, y, mw, 68, fill=ACCENT, outline=ACCENT_DARK, radius=12)
-    c.text(w - 10 - mw + 12, y + 8, "BẠN", 10.5, blend(WHITE, ACCENT, 0.88), semi=True)
-    c.wrap(w - 10 - mw + 12, y + 26, msg, mw - 24, 12.5, WHITE)
-    y += 78
-    # thẻ trợ lý
-    card(c, 10, y, w - 20, 88)
-    role(c, 22, y + 9, "VibeLor", ACCENT)
-    c.wrap(22, y + 30, "Tôi đọc form báo cáo trước, thêm nút Xuất Excel dùng lại "
-           "ReportExporter sẵn có, rồi build + chạy test để kiểm chứng.",
-           w - 44, 12.5)
-    y += 98
-    # tool cards (thẻ diff hiện thống kê +thêm/-bớt + mục Xem diff)
-    for title, detail, stats in [
-        ("Đọc Forms/ReportForm.cs", None, None),
-        ("Đã sửa Forms/ReportForm.cs", "Xem diff", ("+6", "-2")),
-        ("Build solution", "Chi tiết", None),
-    ]:
-        hh = 62 if detail else 40
-        card(c, 10, y, w - 20, hh, bar=ACCENT)
-        c.text(24, y + 10, "⚙", 12.5, c.t["text"], glyph=True)
-        tw = c.text(44, y + 10, title, 12.5, semi=True)
-        if stats:
-            sx = 44 + tw + 10
-            sx += c.text(sx, y + 11, stats[0], 11.5, SUCCESS, semi=True) + 8
-            c.text(sx, y + 11, stats[1], 11.5, DANGER, semi=True)
-        if detail:
-            c.text(24, y + 36, "▸", 11, c.t["muted"], glyph=True)
-            c.text(40, y + 35, detail, 11.5, c.t["muted"])
-        y += hh + 8
-    # thẻ tổng kết
-    card(c, 10, y, w - 20, 88)
-    role(c, 22, y + 9, "VibeLor", ACCENT)
-    c.wrap(22, y + 30, "Xong. Nút Xuất Excel đã thêm vào form báo cáo, build thành công, "
-           "test liên quan đều đạt. Bấm Undo hoặc Checkpoint nếu muốn hoàn tác.",
-           w - 44, 12.5)
-    input_area(c, w, h - 118)
+    y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 2
+    card(c, 12, y, w - 24, 74, fill=blend(ACCENT, DARK["bg"], 0.16),
+         outline=blend(ACCENT, DARK["bg"], 0.45))
+    role(c, 24, y + 9, "Bạn", SUCCESS, "YÊU CẦU")
+    c.wrap(24, y + 36, "Thêm nút xuất Excel cho form báo cáo, build kiểm chứng giúp tôi",
+           w - 48, 12.5)
+    y += 84
+    card(c, 12, y, w - 24, 168)
+    role(c, 24, y + 9, "VibeLor", ACCENT, "TRẢ LỜI")
+    c.wrap(24, y + 36, "Tôi dùng lại ReportExporter sẵn có, gắn vào nút btnExport:",
+           w - 48, 12.5)
+    card(c, 24, y + 62, w - 48, 92, fill=DARK["code"], radius=8)
+    c.text(34, y + 68, "csharp", 10.5, c.t["muted"], mono=True)
+    c.text(w - 86, y + 68, "Sao chép", 10.5, ACCENT, semi=True)
+    code = ["btnExport.Click += (s, e) =>",
+            "    ReportExporter.ExportToExcel(",
+            "        gridReport, \"bao-cao.xlsx\");"]
+    cy = y + 88
+    for line in code:
+        c.text(34, cy, line, 11.5, (190, 220, 255), mono=True)
+        cy += 18
+    y += 178
+    y = action_card(c, w, y, "Đọc file", "read_file", "Xong", SUCCESS,
+                    "Forms/ReportForm.cs")
+    y = action_card(c, w, y, "Sửa file", "edit_file", "Xong", SUCCESS,
+                    "Xem diff", ("+6", "-2"))
+    y = action_card(c, w, y, "Build", "build_solution", "Đang chạy…", ACCENT,
+                    "MSBuild VS2022")
+    input_area(c, w, h - 118, status="Build…  •  42s  •  model đang phản hồi",
+               dot=ACCENT)
     c.save("chat-dark.png")
 
 
-# ---------------- Chat sáng: thẻ chào + chip gợi ý ----------------
+# ---------------- Chat sáng: chào + submenu chuột phải ----------------
 def chat_light():
-    w, h = 540, 660
+    w, h = 540, 700
     c = Canvas(w, h, LIGHT)
-    y = header(c, w, "Chưa cấu hình API — bấm Cài đặt", token=False) + 4
-    card(c, 10, y, w - 20, 218)
-    role(c, 22, y + 10, "VibeLor", ACCENT)
-    c.text(22, y + 30, "Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, semi=True)
-    yy = c.wrap(22, y + 56,
-                "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong — duyệt diff theo Ask/AutoEdit/FullAuto.\n"
-                "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải: Giải thích / Sửa lỗi / Refactor / Viết test.",
-                w - 44, 12.5, c.t["muted"])
-    chips = ["Giải thích solution này giúp tôi", "Build solution, tìm và sửa lỗi nếu có",
-             "Viết test cho file đang mở", "Refactor file đang mở, giữ nguyên hành vi"]
-    x, cy = 22, yy + 10
+    y = header(c, w, "qwen3.8-flash · gateway nội bộ") + 2
+    card(c, 12, y, w - 24, 196)
+    role(c, 24, y + 10, "VibeLor", ACCENT, "SẴN SÀNG")
+    c.text(24, y + 38, "Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, semi=True)
+    yy = c.wrap(24, y + 64,
+                "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong.\n"
+                "Bôi đen code > chuột phải > VibeLor xổ: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.",
+                w - 48, 12.5, c.t["muted"])
+    chips = ["Giải thích solution này", "Build và sửa lỗi", "/fix", "/comment"]
+    x, cy = 24, yy + 8
     for chip in chips:
         cw = c.tw(chip, 12) + 20
-        if x + cw > w - 22:
-            x, cy = 22, cy + 36
-        c.rr(x, cy, cw, 28, 6, fill=blend(ACCENT, LIGHT["bg"], 0.15), outline=ACCENT)
+        if x + cw > w - 24:
+            x, cy = 24, cy + 36
+        c.rr(x, cy, cw, 28, 8, fill=blend(ACCENT, LIGHT["bg"], 0.12), outline=ACCENT)
         c.text(x + 10, cy + 6, chip, 12)
         x += cw + 6
-    y += 230
-    card(c, 10, y, w - 20, 52, bar=WARNING)
-    c.wrap(24, y + 10, "Chưa có Base URL. Bấm Cài đặt để nhập API (gateway nội bộ, Qwen 3.8) trước khi chat.",
-           w - 48, 12.5, c.t["muted"])
+    y += 208
+    # menu chuột phải minh họa
+    card(c, 24, y, 210, 166, fill=LIGHT["card"])
+    c.text(38, y + 10, "VibeLor  >", 12.5, semi=True)
+    items = ["Giải thích đoạn chọn", "Viết chú thích cho đoạn chọn",
+             "Sửa lỗi đoạn chọn", "Refactor đoạn chọn", "Viết test cho đoạn chọn"]
+    iy = y + 38
+    for it in items:
+        if "chú thích" in it:
+            c.rr(30, iy - 3, 198, 24, 5, fill=blend(ACCENT, LIGHT["bg"], 0.16))
+        c.text(38, iy, it, 12)
+        iy += 24
+    c.text(252, y + 10, "Chuột phải chỉ 1 dòng VibeLor,", 12, c.t["muted"])
+    c.text(252, y + 30, "hover xổ đủ tính năng.", 12, c.t["muted"])
     input_area(c, w, h - 118, status="Sẵn sàng.")
     c.save("chat-light.png")
 
 
-# ---------------- Settings tối ----------------
+# ---------------- Settings tối: preset + list model + pill duyệt ----------------
 def field(c, x, y, w, label, value, hint=None, password=False):
     c.text(x, y, label, 12, semi=True)
     c.rr(x, y + 20, w, 30, 6, fill=c.t["bg"], outline=c.t["border"])
@@ -255,50 +281,67 @@ def field(c, x, y, w, label, value, hint=None, password=False):
 
 
 def settings_dark():
-    w, h = 660, 920
+    w, h = 660, 980
     c = Canvas(w, h, DARK)
     logo(c, 16, 12)
     c.text(52, 10, "Cài đặt VibeLor", 15, semi=True)
-    c.text(52, 32, "API OpenAI-compatible · gateway nội bộ · Qwen 3.8", 11.5, c.t["muted"])
-    # thẻ API
-    card(c, 14, 62, w - 34, 478)
+    c.text(52, 32, "API OpenAI-compatible · chọn model từ list · timeout rõ ràng",
+           11.5, c.t["muted"])
+    card(c, 14, 62, w - 34, 560)
     x, iw = 28, w - 62
     c.text(x, 74, "API", 13.5, semi=True)
-    c.text(x, 94, "Chỉ gọi Base URL bạn nhập — gateway nội bộ, DashScope, OpenRouter, OpenAI…",
-           11.5, c.t["muted"])
-    y = field(c, x, 118, iw, "Base URL", "https://gateway-noi-bo/v1",
-              "Ví dụ https://gateway-noi-bo/v1")
-    y = field(c, x, y + 4, iw, "API key", "", password=True)
-    c.rr(x, y + 2, 14, 14, 3, fill=c.t["bg"], outline=c.t["border"])
-    c.text(x + 20, y, "Hiện key (mặc định ẩn; key lưu mã hóa DPAPI theo tài khoản Windows, không ghi log)",
-           12.5)
-    y = field(c, x, y + 26, iw, "Model", "qwen3.8-flash",
-              "Ví dụ qwen3.8-flash — bấm Tải model để xem gateway có gì")
-    c.text(x, y + 4, "Reasoning effort", 12, semi=True)
-    combo(c, x, y + 24, "medium", 160)
-    y += 58
+    c.text(x, 96, "Nhà cung cấp", 12, semi=True)
+    combo(c, x, 116, "Tùy chỉnh — gateway nội bộ", 300)
+    y = field(c, x, 152, iw, "Base URL", "https://gateway-noi-bo/v1")
+    y = field(c, x, y + 2, iw, "API key", "", password=True)
+    # Model + nút Chọn + panel list đang xổ
+    c.text(x, y + 2, "Model", 12, semi=True)
+    c.rr(x, y + 22, iw - 92, 30, 6, fill=c.t["bg"], outline=ACCENT)
+    c.text(x + 8, y + 29, "qwen3.8-flash", 12.5)
+    button(c, x + iw - 84, y + 23, "Chọn v", primary=True, pad=12)
+    py = y + 58
+    card(c, x, py, iw, 150, fill=DARK["input"], radius=8)
+    c.rr(x + 10, py + 10, iw - 150, 26, 6, fill=DARK["bg"], outline=c.t["border"])
+    c.text(x + 18, py + 15, "Tìm model…", 11.5, c.t["muted"])
+    c.text(x + iw - 128, py + 15, "[ ] Hiện tất cả", 11.5, c.t["muted"])
+    models = [("qwen3.8-flash", True), ("qwen3.8-plus", False),
+              ("qwen-coder-plus", False), ("deepseek-v3", False)]
+    my = py + 46
+    for name, sel in models:
+        if sel:
+            c.rr(x + 8, my - 3, iw - 16, 24, 5, fill=blend(ACCENT, DARK["bg"], 0.35))
+        c.text(x + 16, my, ("✓ " if sel else "   ") + name, 12,
+               WHITE if sel else c.t["text"], mono=True)
+        my += 25
+    y = py + 160
+    c.text(x, y, "Đã tải 4 model từ gateway — bấm để chọn, vẫn gõ tay được.",
+           11.5, SUCCESS)
+    y += 24
     half = (iw - 14) / 2
-    y1 = field(c, x, y, half, "Max output tokens mỗi lượt", "16384")
-    field(c, x + half + 14, y, half, "Context window (token)", "250000")
-    y2 = field(c, x, y1, half, "Temperature", "0.2")
-    field(c, x + half + 14, y1, half, "Số bước agent tối đa", "40")
-    c.rr(x, y2 + 4, 14, 14, 3, fill=ACCENT, outline=ACCENT)
-    c.text(x + 3, y2 + 3, "✓", 11, WHITE, glyph=True)
-    c.text(x + 20, y2 + 2, "Native tool-calling (tắt nếu gateway/model không hỗ trợ tools — tự dùng JSON fallback)",
-           12.5)
-    # thẻ Quyền agent (một phần, nội dung cuộn)
-    card(c, 14, 550, w - 34, 282)
-    c.text(x, 562, "Quyền agent", 13.5, semi=True)
-    c.text(x, 582, "Mức tự chủ của agent khi sửa file và chạy lệnh.", 11.5, c.t["muted"])
-    c.text(x, 604, "Chế độ duyệt", 12, semi=True)
-    combo(c, x, 624, "Custom", 160)
-    c.text(x, 654, "Custom = tick từng loại bên dưới; không tick thì hỏi confirm trước từng thay đổi.",
+    y1 = field(c, x, y, half, "Timeout chờ phản hồi (giây)", "120")
+    field(c, x + half + 14, y, half, "Timeout im lặng stream (giây)", "120")
+    y2 = field(c, x, y1, half, "Max output tokens mỗi lượt", "16384")
+    field(c, x + half + 14, y1, half, "Context window (token)", "250000")
+    # Quyền agent: pill duyệt
+    card(c, 14, 634, w - 34, 240)
+    c.text(x, 646, "Quyền agent", 13.5, semi=True)
+    c.text(x, 668, "Chế độ duyệt — bấm chọn, không tick thì hỏi confirm từng thay đổi.",
            11.5, c.t["muted"])
-    c.text(x, 680, "Tự động duyệt (auto-approve) từng loại thay đổi", 12, semi=True)
-    ticks = [("Sửa file có sẵn (edit/ghi đè)", True), ("Tạo file mới", True),
-             ("Xóa file (cân nhắc kỹ)", False), ("Chạy lệnh terminal (cân nhắc kỹ)", False),
+    pills = ["Ask", "AutoEdit", "FullAuto", "Custom"]
+    px = x
+    for i, label in enumerate(pills):
+        pw = c.tw(label, 12.5, semi=True) + 30
+        if i == 3:
+            c.rr(px, 692, pw, 30, 15, fill=blend(ACCENT2, ACCENT, 0.45))
+            c.text(px + 15, 698, label, 12.5, WHITE, semi=True)
+        else:
+            c.rr(px, 692, pw, 30, 15, fill=DARK["input"], outline=c.t["border"])
+            c.text(px + 15, 698, label, 12.5)
+        px += pw + 8
+    ticks = [("Sửa file có sẵn", True), ("Tạo file mới", True),
+             ("Xóa file", False), ("Chạy lệnh terminal", False),
              ("Build / chạy test", True)]
-    ty = 702
+    ty = 736
     for label, on in ticks:
         c.rr(x, ty + 2, 14, 14, 3, fill=ACCENT if on else c.t["bg"],
              outline=ACCENT if on else c.t["border"])
@@ -306,12 +349,10 @@ def settings_dark():
             c.text(x + 3, ty + 1, "✓", 11, WHITE, glyph=True)
         c.text(x + 20, ty, label, 12.5)
         ty += 24
-    # thanh cuộn
-    c.rr(w - 11, 70, 5, 754, 2, fill=blend(c.t["text"], c.t["bg"], 0.25))
-    # footer 2 tầng: trạng thái toàn chiều rộng ở trên, hàng nút bên dưới
-    c.text(16, h - 70, "Kết nối OK (https://gateway-noi-bo/v1). Gateway trả 3 model: qwen3.8-flash, qwen-plus, qwen-coder.",
-           12, c.t["text"])
-    labels = [("Kiểm tra kết nối", False), ("Tải model", False), ("Hủy", False), ("Lưu", True)]
+    c.text(16, h - 70, "Kết nối OK. Đã tải 4 model — chọn trong list ở trên.",
+           12, SUCCESS)
+    labels = [("Kiểm tra kết nối", False), ("Khôi phục mặc định", False),
+              ("Hủy", False), ("Lưu", True)]
     total = sum(c.tw(l, 12.5, semi=p) + 24 + 6 for l, p in labels) - 6
     bx = w - 14 - total
     for l, p in labels:
@@ -321,65 +362,90 @@ def settings_dark():
 
 # ---------------- Approval diff tối ----------------
 def approval_dark():
-    w, h = 880, 580
+    w, h = 880, 545
     c = Canvas(w, h, DARK)
-    c.text(16, 12, "Sửa Forms/ReportForm.cs", 14, semi=True)
+    role(c, 16, 12, "VibeLor", ACCENT, "CẦN XÁC NHẬN")
+    c.text(16, 42, "AI cần xác nhận — Sửa file", 15, semi=True)
     chip = "edit_file"
     cw = c.tw(chip, 11.5, mono=True) + 16
-    c.rr(w - 16 - cw, 12, cw, 22, 9, fill=blend(ACCENT, DARK["bg"], 0.15), outline=ACCENT)
-    c.text(w - 16 - cw + 8, 16, chip, 11.5, ACCENT, mono=True)
-    c.text(16, 40, "Forms/ReportForm.cs", 12, c.t["muted"], mono=True)
+    c.rr(w - 16 - cw, 40, cw, 22, 9, fill=blend(ACCENT, DARK["bg"], 0.15), outline=ACCENT)
+    c.text(w - 16 - cw + 8, 44, chip, 11.5, ACCENT, mono=True)
+    c.text(16, 70, "Forms/ReportForm.cs", 12, c.t["muted"], mono=True)
     px = 16 + c.tw("Forms/ReportForm.cs", 12, mono=True) + 12
-    px += c.text(px, 40, "+6", 12, SUCCESS, semi=True) + 8
-    c.text(px, 40, "-2", 12, DANGER, semi=True)
+    px += c.text(px, 70, "+6", 12, SUCCESS, semi=True) + 8
+    c.text(px, 70, "-2", 12, DANGER, semi=True)
     lines = [
-        ("@@", "@@ -42,8 +42,12 @@ private void ReportForm_Load(object sender, EventArgs e)"),
+        ("@@", "@@ -42,8 +42,12 @@ private void ReportForm_Load(...)"),
         (" ", "     InitializeComponent();"),
-        (" ", "     LoadReportData();"),
         ("-", "-    btnExport.Visible = false;"),
         ("+", "+    btnExport.Visible = true;"),
         ("+", "+    btnExport.Click += BtnExport_Click;"),
         (" ", " }"),
-        (" ", ""),
         ("+", "+private void BtnExport_Click(object sender, EventArgs e)"),
         ("+", "+{"),
         ("+", "+    ReportExporter.ExportToExcel(gridReport, \"bao-cao.xlsx\");"),
         ("+", "+}"),
-        (" ", ""),
         (" ", " private void LoadReportData()"),
-        (" ", " {"),
         ("-", "-    gridReport.DataSource = _service.GetAll();"),
         ("+", "+    gridReport.DataSource = _service.GetAll().ToList();"),
         (" ", " }"),
-        (" ", ""),
-        ("@@", "@@ -88,6 +92,10 @@ private void gridReport_CellClick(object sender, DataGridViewCellEventArgs e)"),
-        (" ", "     if (e.RowIndex < 0) return;"),
-        (" ", "     ShowDetail(e.RowIndex);"),
-        ("+", "+    btnExport.Enabled = gridReport.Rows.Count > 0;"),
-        (" ", " }"),
     ]
-    card(c, 14, 68, w - 28, h - 68 - 64)
-    y = 78
+    card(c, 14, 96, w - 28, h - 96 - 110, fill=DARK["code"])
+    y = 108
     for idx, (kind, line) in enumerate(lines):
-        c.text(24, y, str(idx + 1).rjust(4), 12,
+        c.text(24, y, str(idx + 1).rjust(3), 12,
                blend(c.t["text"], c.t["bg"], 0.4), mono=True)
         color = SUCCESS if kind == "+" else DANGER if kind == "-" else ACCENT if kind == "@@" else c.t["text"]
         if kind in "+-":
-            bg = blend(SUCCESS if kind == "+" else DANGER, DARK["bg"], 0.18)
-            c.d.rectangle([70 * S, (y - 1) * S, (w - 24) * S, (y + 16) * S], fill=bg)
-        c.text(76, y, line, 12, color, mono=True)
-        y += 17
+            bg = blend(SUCCESS if kind == "+" else DANGER, DARK["bg"], 0.16)
+            c.d.rectangle([66 * S, (y - 1) * S, (w - 24) * S, (y + 16) * S], fill=bg)
+        c.text(74, y, line, 12, color, mono=True)
+        y += 18
+    ty = h - 92
+    c.rr(16, ty + 2, 15, 15, 3, fill=DARK["bg"], outline=c.t["border"])
+    c.text(38, ty, "Tự duyệt loại này từ nay (Sửa file) — đổi lại trong Cài đặt > Quyền agent",
+           12.5)
     c.text(16, h - 40, "Enter = áp dụng · Esc = từ chối", 11.5, c.t["muted"])
     bx = w - 14
     for label, primary in [("Áp dụng", True), ("Từ chối", False)]:
-        bw = c.tw(label, 12.5, semi=primary) + 24
+        bw = c.tw(label, 12.5, semi=primary) + 28
         bx -= bw
-        button(c, bx, h - 46, label, primary=primary)
-        bx -= 6
+        button(c, bx, h - 48, label, primary=primary, pad=14)
+        bx -= 8
     c.save("approval-diff-dark.png")
+
+
+# ---------------- Hộp chọn phương án ----------------
+def choice_dark():
+    w, h = 640, 470
+    c = Canvas(w, h, DARK)
+    role(c, 18, 14, "VibeLor", ACCENT, "CẦN BẠN CHỌN")
+    c.wrap(18, 48, "Form báo cáo nên xuất Excel bằng thư viện nào?",
+           w - 36, 14, semi=True)
+    options = [
+        ("Dùng ReportExporter sẵn có", "Không thêm package, đúng chuẩn code hiện tại.", True),
+        ("Thêm EPPlus", "Định dạng đẹp hơn nhưng thêm dependency + license.", False),
+        ("Xuất CSV thay Excel", "Đơn giản nhất, mất định dạng cột.", False),
+    ]
+    y = 92
+    for i, (label, desc, rec) in enumerate(options):
+        card(c, 18, y, w - 36, 84, bar=ACCENT if rec else None)
+        c.d.ellipse([34 * S, (y + 16) * S, 62 * S, (y + 44) * S],
+                    fill=blend(ACCENT2, ACCENT, 0.45))
+        nw = c.tw(str(i + 1), 13, bold=True)
+        c.text(48 - nw / 2, y + 21, str(i + 1), 13, WHITE, bold=True)
+        lw = c.text(76, y + 14, label, 13, semi=True)
+        if rec:
+            badge(c, 76 + lw + 10, y + 13, "KHUYẾN NGHỊ", SUCCESS)
+        c.wrap(76, y + 40, desc, w - 130, 12, c.t["muted"])
+        y += 96
+    c.text(18, h - 44, "Bấm chọn phương án · phím 1–3 · Esc hủy (không tự chọn mặc định)",
+           11.5, c.t["muted"])
+    c.save("choice-dark.png")
 
 
 chat_dark()
 chat_light()
 settings_dark()
 approval_dark()
+choice_dark()

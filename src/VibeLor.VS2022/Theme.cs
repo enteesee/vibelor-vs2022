@@ -31,6 +31,74 @@ namespace VibeLor.VS2022
         public static readonly Brush AccentSoftBg = FrozenA(0x26, 0x2B, 0x72, 0xE6);
         public static readonly Brush CodeBlockBg = FrozenA(0x18, 0x80, 0x80, 0x80);
 
+        // Palette suy từ màu nền tool window thật của VS (đọc bằng VSColorTheme,
+        // cập nhật khi đổi theme): thẻ/input nổi nhẹ trên nền thay vì trùng màu
+        // nền chỉ còn viền mỏng — nguyên nhân UI trông phẳng/xấu ở bản ≤1.2.15.
+        // Brush KHÔNG freeze để đổi Color tại chỗ là mọi phần tử đang dùng tự đổi.
+        public static readonly SolidColorBrush SurfaceBrush = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x30));
+        public static readonly SolidColorBrush SurfaceAltBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3E));
+        public static readonly SolidColorBrush BorderSoftBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4A));
+        public static readonly SolidColorBrush MutedBrush = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xAD));
+        public static readonly SolidColorBrush CodeBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x22));
+
+        static Theme()
+        {
+            RefreshPalette();
+            try { VSColorTheme.ThemeChanged += e => RefreshPalette(); }
+            catch { /* không đăng ký được thì palette lúc khởi động vẫn đúng */ }
+        }
+
+        private static Color Blend(Color from, Color to, double t)
+        {
+            return Color.FromRgb(
+                (byte)Math.Round(from.R + (to.R - from.R) * t),
+                (byte)Math.Round(from.G + (to.G - from.G) * t),
+                (byte)Math.Round(from.B + (to.B - from.B) * t));
+        }
+
+        private static void RefreshPalette()
+        {
+            try
+            {
+                var gdi = VSColorTheme.GetThemedColor(EnvironmentColors.ToolWindowBackgroundColorKey);
+                var bg = Color.FromRgb(gdi.R, gdi.G, gdi.B);
+                double lum = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
+                var white = Color.FromRgb(0xFF, 0xFF, 0xFF);
+                var black = Color.FromRgb(0x00, 0x00, 0x00);
+                if (lum < 0.5)
+                {
+                    // Theme tối: thẻ sáng hơn nền một nấc, input sáng hơn nữa, code tối hơn.
+                    SurfaceBrush.Color = Blend(bg, white, 0.055);
+                    SurfaceAltBrush.Color = Blend(bg, white, 0.11);
+                    BorderSoftBrush.Color = Blend(bg, white, 0.20);
+                    MutedBrush.Color = Blend(bg, white, 0.58);
+                    CodeBrush.Color = Blend(bg, black, 0.35);
+                }
+                else
+                {
+                    // Theme sáng: thẻ trắng nổi, input xám rất nhẹ, viền xám nhạt.
+                    SurfaceBrush.Color = Blend(bg, white, 0.75);
+                    SurfaceAltBrush.Color = Blend(bg, black, 0.045);
+                    BorderSoftBrush.Color = Blend(bg, black, 0.18);
+                    MutedBrush.Color = Blend(bg, black, 0.52);
+                    CodeBrush.Color = Blend(bg, black, 0.07);
+                }
+            }
+            catch { /* ngoài VS (test/designer): giữ palette tối mặc định ở trên */ }
+        }
+
+        /// <summary>Gradient accent dùng cho logo + nút chính + bong bóng người dùng.</summary>
+        public static readonly Brush AccentGradient = MakeAccentGradient();
+
+        private static Brush MakeAccentGradient()
+        {
+            var g = new LinearGradientBrush(
+                Color.FromRgb(0x3D, 0x8B, 0xFD), Color.FromRgb(0x6D, 0x5C, 0xF6),
+                new Point(0, 0), new Point(1, 1));
+            g.Freeze();
+            return g;
+        }
+
         private static Brush Frozen(byte r, byte g, byte b)
         {
             var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
@@ -88,8 +156,10 @@ namespace VibeLor.VS2022
                 FontFamily = UiFont,
                 LineHeight = size * 1.45
             };
-            Fg(tb, EnvironmentColors.ToolWindowTextBrushKey);
-            if (muted) tb.Opacity = 0.74;
+            // Chữ mờ dùng màu muted thật theo theme thay vì Opacity (opacity làm
+            // chữ nhòe/xám bẩn trên nền thẻ, nhất là theme tối).
+            if (muted) tb.Foreground = MutedBrush;
+            else Fg(tb, EnvironmentColors.ToolWindowTextBrushKey);
             return tb;
         }
 
@@ -109,33 +179,65 @@ namespace VibeLor.VS2022
             return tb;
         }
 
-        /// <summary>Nhãn vai trò trên thẻ tin nhắn: chấm màu + tên nhỏ in hoa.</summary>
-        public static StackPanel RoleHeader(string name, Brush dot)
+        /// <summary>Nhãn vai trò trên thẻ tin nhắn: avatar bo góc chữ cái đầu + tên đậm
+        /// + badge loại nội dung (Trả lời / Yêu cầu / Thông báo...) để nhận diện
+        /// rõ đâu là chat thường, đâu là hành động AI thực hiện.</summary>
+        public static StackPanel RoleHeader(string name, Brush dot, string badge = null)
         {
-            var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 5) };
-            panel.Children.Add(new Ellipse
+            var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
+            panel.Children.Add(new Border
             {
-                Width = 8,
-                Height = 8,
-                Fill = dot,
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(6),
+                Background = dot,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
+                Margin = new Thickness(0, 0, 7, 0),
+                Child = new TextBlock
+                {
+                    Text = string.IsNullOrEmpty(name) ? "V" : name.Substring(0, 1).ToUpperInvariant(),
+                    Foreground = Brushes.White,
+                    FontFamily = UiFont,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Bold,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
             });
-            var label = Text(name.ToUpperInvariant(), 10.5, true, true);
+            var label = Text(name, 12, true);
             label.VerticalAlignment = VerticalAlignment.Center;
             panel.Children.Add(label);
+            if (!string.IsNullOrEmpty(badge))
+            {
+                panel.Children.Add(new Border
+                {
+                    Background = AccentSoftBg,
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(7, 1, 7, 2),
+                    Margin = new Thickness(8, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = badge.ToUpperInvariant(),
+                        FontFamily = UiFont,
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Accent
+                    }
+                });
+            }
             return panel;
         }
 
-        /// <summary>Logo chữ V trong ô bo góc màu accent (header chat).</summary>
-        public static Border Logo(double size = 26)
+        /// <summary>Logo chữ V trong ô bo góc gradient accent (header chat).</summary>
+        public static Border Logo(double size = 28)
         {
             return new Border
             {
                 Width = size,
                 Height = size,
-                CornerRadius = new CornerRadius(7),
-                Background = Accent,
+                CornerRadius = new CornerRadius(8),
+                Background = AccentGradient,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
@@ -169,7 +271,7 @@ namespace VibeLor.VS2022
         private static readonly ControlTemplate ButtonTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <Grid>" +
             "      <Border x:Name=\"hover\" CornerRadius=\"5\" Background=\"#808080\" Opacity=\"0\"/>" +
             "      <ContentPresenter Margin=\"{TemplateBinding Padding}\" HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\"" +
@@ -205,16 +307,16 @@ namespace VibeLor.VS2022
             };
             if (primary)
             {
-                b.Background = Accent;
+                b.Background = AccentGradient;
                 b.Foreground = Brushes.White;
                 b.BorderBrush = AccentDark;
                 b.FontWeight = FontWeights.SemiBold;
             }
             else
             {
-                Bg(b, EnvironmentColors.ToolWindowBackgroundBrushKey);
+                b.Background = SurfaceAltBrush;
                 Fg(b, EnvironmentColors.ToolWindowTextBrushKey);
-                BorderBrush(b, EnvironmentColors.ToolWindowBorderBrushKey);
+                b.BorderBrush = BorderSoftBrush;
             }
             return b;
         }
@@ -239,7 +341,7 @@ namespace VibeLor.VS2022
             var b = Button("");
             b.Content = label;
             b.Background = AccentSoftBg;
-            b.BorderBrush = Accent;
+            b.BorderBrush = FrozenA(0x55, 0x2B, 0x72, 0xE6);
             b.Padding = new Thickness(10, 4, 10, 5);
             b.Margin = new Thickness(0, 0, 6, 6);
             b.HorizontalContentAlignment = HorizontalAlignment.Left;
@@ -292,9 +394,9 @@ namespace VibeLor.VS2022
                 VerticalScrollBarVisibility = multiline ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled,
                 SelectionBrush = Accent
             };
-            Bg(tb, EnvironmentColors.ToolWindowBackgroundBrushKey);
+            tb.Background = SurfaceAltBrush;
             Fg(tb, EnvironmentColors.ToolWindowTextBrushKey);
-            BorderBrush(tb, EnvironmentColors.ToolWindowBorderBrushKey);
+            tb.BorderBrush = BorderSoftBrush;
             tb.SetResourceReference(TextBoxBase.CaretBrushProperty, EnvironmentColors.ToolWindowTextBrushKey);
             return tb;
         }
@@ -310,9 +412,9 @@ namespace VibeLor.VS2022
                 BorderThickness = new Thickness(1),
                 SelectionBrush = Accent
             };
-            Bg(pb, EnvironmentColors.ToolWindowBackgroundBrushKey);
+            pb.Background = SurfaceAltBrush;
             Fg(pb, EnvironmentColors.ToolWindowTextBrushKey);
-            BorderBrush(pb, EnvironmentColors.ToolWindowBorderBrushKey);
+            pb.BorderBrush = BorderSoftBrush;
             pb.SetResourceReference(PasswordBox.CaretBrushProperty, EnvironmentColors.ToolWindowTextBrushKey);
             return pb;
         }
@@ -353,7 +455,7 @@ namespace VibeLor.VS2022
             "                      ContentTemplate=\"{TemplateBinding SelectionBoxItemTemplate}\"/>" +
             "    <Popup x:Name=\"PART_Popup\" Placement=\"Bottom\" IsOpen=\"{TemplateBinding IsDropDownOpen}\"" +
             "           AllowsTransparency=\"True\" Focusable=\"False\" PopupAnimation=\"Fade\">" +
-            "      <Border MinWidth=\"{TemplateBinding ActualWidth}\" MaxHeight=\"240\" Margin=\"0,2,0,0\"" +
+            "      <Border MinWidth=\"{TemplateBinding ActualWidth}\" MaxHeight=\"340\" Margin=\"0,2,0,0\"" +
             "              Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "              BorderThickness=\"1\" CornerRadius=\"6\">" +
             "        <ScrollViewer VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">" +
@@ -408,10 +510,32 @@ namespace VibeLor.VS2022
             };
             foreach (var i in items) cb.Items.Add(i);
             cb.SelectedIndex = selected;
-            Bg(cb, EnvironmentColors.ToolWindowBackgroundBrushKey);
+            cb.Background = SurfaceAltBrush;
             Fg(cb, EnvironmentColors.ToolWindowTextBrushKey);
-            BorderBrush(cb, EnvironmentColors.ToolWindowBorderBrushKey);
+            cb.BorderBrush = BorderSoftBrush;
             return cb;
+        }
+
+        /// <summary>ComboBox trống để nạp item động (danh sách model tải từ gateway).</summary>
+        public static ComboBox Combo(double minWidth = 84)
+        {
+            return Combo(new string[0], -1, minWidth);
+        }
+
+        /// <summary>ListBox theo theme VS cho danh sách model / lịch sử chat.</summary>
+        public static ListBox StyledListBox()
+        {
+            var list = new ListBox
+            {
+                FontFamily = UiFont,
+                FontSize = 12.5,
+                BorderThickness = new Thickness(0),
+                Background = SurfaceAltBrush,
+                Padding = new Thickness(4)
+            };
+            Fg(list, EnvironmentColors.ToolWindowTextBrushKey);
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            return list;
         }
 
         public static CheckBox Check(string label, bool value)
@@ -484,14 +608,14 @@ namespace VibeLor.VS2022
         {
             var border = new Border
             {
-                CornerRadius = new CornerRadius(10),
+                CornerRadius = new CornerRadius(12),
                 BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 9, 12, 10),
-                Margin = new Thickness(10, 4, 10, 4),
-                SnapsToDevicePixels = true
+                Padding = new Thickness(14, 11, 14, 12),
+                Margin = new Thickness(12, 5, 12, 5),
+                SnapsToDevicePixels = true,
+                Background = SurfaceBrush,
+                BorderBrush = BorderSoftBrush
             };
-            Bg(border, EnvironmentColors.ToolWindowBackgroundBrushKey);
-            BorderBrush(border, EnvironmentColors.ToolWindowBorderBrushKey);
             return border;
         }
 

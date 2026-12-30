@@ -151,6 +151,26 @@ jobs:
           if ($chat -match 'List<SessionInfo>') {
             throw "ChatControl.cs dùng SessionInfo trần — phải là Storage.SessionInfo (class lồng trong Storage)"
           }
+          # Submenu 1 dòng VibeLor (chuột phải editor + Tools) và lệnh Viết chú
+          # thích: mất MenuEditorSub/CommentSelection là menu lại thành nhiều
+          # dòng rời / thiếu tính năng user chốt 30/12/2026.
+          foreach ($need in @('id="MenuEditorSub"', 'id="MenuToolsSub"', 'id="CommentSelection"', 'Viết chú thích cho đoạn chọn')) {
+            if ($vsct -notmatch [regex]::Escape($need)) {
+              throw "VibeLor.vsct thiếu '$need' — submenu VibeLor / lệnh viết chú thích sẽ không hiện"
+            }
+          }
+          if ($package -notmatch 'CommandIds\.CommentSelection') {
+            throw "Package.cs chưa đăng ký lệnh CommentSelection"
+          }
+          # Model phải chọn được từ list, không quay lại textbox nhập tay +
+          # đổ danh sách vào dòng trạng thái (user chê 30/12/2026).
+          $settings = Get-Content src/VibeLor.VS2022/SettingsWindow.cs -Raw
+          if ($settings -notmatch '_modelListBox' -or $settings -notmatch 'BuildModelPicker') {
+            throw "SettingsWindow.cs mất hộp chọn model (_modelListBox/BuildModelPicker)"
+          }
+          if ($chat -notmatch '_modelCombo' -or $chat -notmatch 'LoadChatModelsAsync') {
+            throw "ChatControl.cs mất dropdown chọn model trong composer (_modelCombo)"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x

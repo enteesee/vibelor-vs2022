@@ -235,6 +235,37 @@ class Program
             var otherSettings = new AiSettings { BaseUrl = "https://other.local", ResolvedBaseUrl = "https://gw.corp.local/v1" };
             Check("resolved-other-origin-ignored", new ApiClient(otherSettings, mock2).OrderedCandidates()[0] == "https://other.local");
 
+            // ---- List model chọn được: parse nhiều dạng gateway, lọc, ẩn non-chat ----
+            var parsedModels = ApiClient.ParseModelIds(Newtonsoft.Json.Linq.JObject.Parse(
+                "{\"data\":[{\"id\":\" qwen3.8-flash \"},{\"name\":\"gpt-x\"},{\"model\":\"claude-y\"}" +
+                ",\"plain-model\",{\"id\":\"QWEN3.8-FLASH\"},{\"id\":\"\"}],\"models\":[{\"id\":\"extra-1\"}]}"));
+            Check("parse-model-ids", parsedModels.Count == 5 && parsedModels[0] == "qwen3.8-flash" &&
+                parsedModels.Contains("gpt-x") && parsedModels.Contains("plain-model") && parsedModels.Contains("extra-1"),
+                string.Join(",", parsedModels));
+            Check("filter-models", ApiClient.FilterModels(parsedModels, "QWEN").Count == 1 &&
+                ApiClient.FilterModels(parsedModels, "").Count == parsedModels.Count &&
+                ApiClient.FilterModels(null, "x").Count == 0);
+            var chatOnly = ApiClient.FilterChatModels(
+                new List<string> { "qwen3.8-flash", "text-embedding-3", "whisper-1", "dall-e-3" }, "whisper-1");
+            Check("filter-chat-models", chatOnly.Count == 2 && chatOnly.Contains("qwen3.8-flash") &&
+                chatOnly.Contains("whisper-1"), string.Join(",", chatOnly));
+            Check("cached-models-default", new AiSettings().CachedModels.Count == 0 &&
+                new AiSettings().CachedModelsBaseUrl == "");
+            Check("slash-comment", PromptShortcuts.Expand("/comment đoạn này").Contains("chú thích") &&
+                PromptShortcuts.Expand("/comment đoạn này").Contains("đoạn này"));
+            Check("slash-fix", PromptShortcuts.Expand("/fix").Contains("sửa lỗi"));
+            Check("slash-unknown-unchanged", PromptShortcuts.Expand("/khongco abc") == "/khongco abc" &&
+                PromptShortcuts.Expand("hỏi thường") == "hỏi thường");
+            Check("transient-errors", ApiClient.IsTransient(new Exception("HTTP 503: down")) &&
+                ApiClient.IsTransient(new TimeoutException("x")) &&
+                !ApiClient.IsTransient(new Exception("HTTP 401: bad key")));
+            string big = new string('a', 5000) + "LOI-CUOI";
+            string mid = ToolExecutor.TruncateMiddle(big, 1000);
+            Check("truncate-middle-keeps-tail", mid.Length < 1200 && mid.Contains("LOI-CUOI") &&
+                mid.Contains("tiết kiệm token"));
+            Check("timeout-defaults", new AiSettings().FirstByteTimeoutSeconds == 120 &&
+                new AiSettings().StreamIdleTimeoutSeconds == 120);
+
             // ---- Mock: chat 403 -> /v1 404 -> /compatible-mode/v1 stream OK ----
             var chatSettings = new AiSettings { BaseUrl = "https://gw2.local", ApiKey = "k", Model = "m" };
             var chatMock = new MockHandler(req =>
@@ -472,7 +503,7 @@ class Program
 
     class RejectAll : IApprovalHandler
     {
-        public bool Approve(string toolName, string description, FileChange change) { return false; }
+        public bool Approve(string toolName, string description, FileChange change, ChangeKind kind) { return false; }
     }
 
     /// <summary>Fake chọn phương án: chọn theo chỉ số, hoặc hủy khi Index = -1.</summary>

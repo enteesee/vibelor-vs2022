@@ -21,7 +21,7 @@ namespace VibeLor.Core
         public readonly CheckpointManager Checkpoints;
         private static readonly string[] SkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".idea", "__pycache__", ".vibelor" };
         private const int MaxReadChars = 60000;
-        private const int MaxOutputChars = 30000;
+        private const int MaxOutputChars = 16000; // đủ ngữ cảnh, tiết kiệm token mỗi bước
 
         public ToolExecutor(AiSettings settings, IHostServices host, IApprovalHandler approval,
             IChoiceHandler choice = null)
@@ -72,7 +72,7 @@ namespace VibeLor.Core
         {
             if (_s.IsAutoApproved(kind)) return true;
             if (_approval == null) return false;
-            return _approval.Approve(tool, desc, change);
+            return _approval.Approve(tool, desc, change, kind);
         }
 
         /// Token hủy của lượt agent hiện tại (Agent gán trước vòng tool). Dừng phải
@@ -139,7 +139,7 @@ namespace VibeLor.Core
                 result.Output = "LỖI: " + ex.Message;
             }
             if (result.Output != null && result.Output.Length > MaxOutputChars)
-                result.Output = result.Output.Substring(0, MaxOutputChars) + "\n…(đã cắt bớt output)";
+                result.Output = TruncateMiddle(result.Output, MaxOutputChars);
             return result;
         }
 
@@ -575,6 +575,15 @@ namespace VibeLor.Core
             }
             catch { }
             try { if (!p.HasExited) p.Kill(); } catch { }
+        }
+
+        /// Cắt giữa, giữ đầu + cuối (lỗi build/test thường nằm ở cuối output).
+        public static string TruncateMiddle(string s, int max)
+        {
+            if (s == null || s.Length <= max) return s;
+            int head = max * 2 / 3, tail = max - head;
+            return s.Substring(0, head) + "\n…(đã cắt " + (s.Length - max) +
+                   " ký tự ở giữa để tiết kiệm token)…\n" + s.Substring(s.Length - tail);
         }
 
         public static string Truncate(string s, int max)

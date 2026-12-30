@@ -35,7 +35,11 @@ namespace VibeLor.VS2022
         private TextBox _input;
         private TextBlock _placeholder;
         private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn;
-        private ComboBox _modeCombo, _approvalCombo;
+        private ComboBox _modeCombo, _approvalCombo, _modelCombo;
+        private Button _scrollDownBtn;
+        private StackPanel _streamingPanel;
+        private string _modelsLoadedFor = "";
+        private bool _loadingModels;
         private TextBlock _status, _tokenLabel, _modelLabel;
         private Ellipse _statusDot;
         private TextBlock _streamingText;
@@ -46,6 +50,8 @@ namespace VibeLor.VS2022
         private bool _streamDispatchScheduled;
         private readonly DispatcherTimer _renderTimer;
         private bool _streamDirty;
+        private DateTime _runStartedUtc, _lastEventUtc;
+        private string _statusBase = "Sẵn sàng.";
 
         public ChatControl(Storage storage, AiSettings settings, VsHost host)
         {
@@ -54,14 +60,14 @@ namespace VibeLor.VS2022
             _host = host;
             _agent = NewAgent();
             _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
-            _renderTimer.Tick += (s, e) => FlushStreamingRender();
+            _renderTimer.Tick += (s, e) => { FlushStreamingRender(); TickHeartbeat(); };
             Unloaded += OnUnloaded;
             Theme.ToolWindow(this);
             Build();
             ShowWelcome();
         }
 
-        private Agent NewAgent() { return new Agent(_settings, _host, new UiApprovalHandler(), new UiChoiceHandler()); }
+        private Agent NewAgent() { return new Agent(_settings, _host, new UiApprovalHandler(_settings, _storage), new UiChoiceHandler()); }
 
         /// <summary>Tool window có thể được VS dựng trước khi package init xong (orphan):
         /// khi package sẵn sàng thì gắn storage/settings/host thật vào, giữ nguyên lịch sử.</summary>
@@ -106,17 +112,18 @@ namespace VibeLor.VS2022
         {
             var root = new DockPanel();
 
-            // ----- Header: hàng 1 thương hiệu + model (ellipsis), hàng 2 nút tác vụ WrapPanel -----
-            var header = new StackPanel { Margin = new Thickness(10, 8, 8, 2) };
+            // ----- Header gọn: logo + tên/gateway, hàng nút tác vụ nhỏ -----
+            var header = new StackPanel { Margin = new Thickness(12, 10, 10, 4) };
             var brandRow = new Grid();
             brandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             brandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            brandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var logo = Theme.Logo();
             Grid.SetColumn(logo, 0);
             brandRow.Children.Add(logo);
 
-            var titles = new StackPanel { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            var appTitle = Theme.Text("VibeLor", 14, true);
+            var titles = new StackPanel { Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var appTitle = Theme.Text("VibeLor", 15, true);
             appTitle.TextWrapping = TextWrapping.NoWrap;
             titles.Children.Add(appTitle);
             _modelLabel = Theme.Text(ModelCaption(), 11, false, true);
@@ -126,87 +133,47 @@ namespace VibeLor.VS2022
             titles.Children.Add(_modelLabel);
             Grid.SetColumn(titles, 1);
             brandRow.Children.Add(titles);
+
+            _settingsBtn = Theme.GhostButton("Cài đặt");
+            _settingsBtn.ToolTip = "Base URL, API key, model, quyền agent…";
+            _settingsBtn.VerticalAlignment = VerticalAlignment.Center;
+            _settingsBtn.Click += (s, e) => OpenSettings();
+            Grid.SetColumn(_settingsBtn, 2);
+            brandRow.Children.Add(_settingsBtn);
             header.Children.Add(brandRow);
 
-            var actions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-            _historyBtn = Theme.GhostButton("Lịch sử");
-            _historyBtn.ToolTip = "Mở lại phiên chat cũ (lưu trên máy này)";
-            _historyBtn.Click += (s, e) => ShowHistory();
-            _checkpointBtn = Theme.GhostButton("Checkpoint");
-            _checkpointBtn.ToolTip = "Khôi phục toàn bộ file về trạng thái trước lượt agent gần nhất";
-            _checkpointBtn.Click += (s, e) => RestoreCheckpoint();
-            _undoBtn = Theme.GhostButton("Undo");
-            _undoBtn.ToolTip = "Hoàn tác thay đổi file gần nhất của agent";
-            _undoBtn.Click += (s, e) => Undo();
+            var actions = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
             _newBtn = Theme.GhostButton("Chat mới");
             _newBtn.ToolTip = "Bắt đầu phiên mới (phiên cũ vẫn lưu trong Lịch sử)";
             _newBtn.Click += (s, e) => NewChat();
-            _settingsBtn = Theme.GhostButton("Cài đặt");
-            _settingsBtn.ToolTip = "Base URL, API key, model, quyền agent…";
-            _settingsBtn.Click += (s, e) => OpenSettings();
-            actions.Children.Add(_historyBtn);
-            actions.Children.Add(_checkpointBtn);
-            actions.Children.Add(_undoBtn);
+            _historyBtn = Theme.GhostButton("Lịch sử");
+            _historyBtn.ToolTip = "Mở lại phiên chat cũ (lưu trên máy này)";
+            _historyBtn.Click += (s, e) => ShowHistory();
+            _undoBtn = Theme.GhostButton("Undo");
+            _undoBtn.ToolTip = "Hoàn tác thay đổi file gần nhất của agent";
+            _undoBtn.Click += (s, e) => Undo();
+            _checkpointBtn = Theme.GhostButton("Checkpoint");
+            _checkpointBtn.ToolTip = "Khôi phục toàn bộ file về trạng thái trước lượt agent gần nhất";
+            _checkpointBtn.Click += (s, e) => RestoreCheckpoint();
             actions.Children.Add(_newBtn);
-            actions.Children.Add(_settingsBtn);
+            actions.Children.Add(_historyBtn);
+            actions.Children.Add(_undoBtn);
+            actions.Children.Add(_checkpointBtn);
             header.Children.Add(actions);
 
             DockPanel.SetDock(header, Dock.Top);
             root.Children.Add(header);
 
-            // ----- Toolbar: WrapPanel để tự xuống hàng gọn ở tool window hẹp (~280-360px) -----
-            var toolbar = new WrapPanel { Margin = new Thickness(10, 3, 10, 2) };
-            var modeGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 8, 2), VerticalAlignment = VerticalAlignment.Center };
-            modeGroup.Children.Add(ToolbarLabel("Chế độ"));
-            _modeCombo = Theme.Combo(new[] { "Agent", "Chat", "Plan" },
-                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 78);
-            _modeCombo.Margin = new Thickness(0);
-            _modeCombo.ToolTip = "Agent: tự sửa/build/test. Chat: hỏi đáp. Plan: chỉ lập kế hoạch.";
-            _modeCombo.SelectionChanged += (s, e) =>
-            {
-                if (_suppressToolbarSync || _modeCombo.SelectedIndex < 0) return;
-                _settings.Mode = _modeCombo.SelectedIndex == 1 ? AgentMode.Chat
-                    : _modeCombo.SelectedIndex == 2 ? AgentMode.Plan : AgentMode.Agent;
-                SaveSettingsSafe();
-            };
-            modeGroup.Children.Add(_modeCombo);
-            toolbar.Children.Add(modeGroup);
-
-            var approvalGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 10, 2), VerticalAlignment = VerticalAlignment.Center };
-            approvalGroup.Children.Add(ToolbarLabel("Duyệt"));
-            _approvalCombo = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
-                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 96);
-            _approvalCombo.Margin = new Thickness(0);
-            _approvalCombo.ToolTip = "Ask: hỏi trước mọi thay đổi. AutoEdit: tự sửa/tạo file. FullAuto: tự làm hết. Custom: tick từng loại trong Cài đặt (không tick = hỏi trước từng thay đổi).";
-            _approvalCombo.SelectionChanged += (s, e) =>
-            {
-                if (_suppressToolbarSync || _approvalCombo.SelectedIndex < 0) return;
-                _settings.ApplyApprovalPreset((ApprovalMode)_approvalCombo.SelectedIndex);
-                SaveSettingsSafe();
-            };
-            approvalGroup.Children.Add(_approvalCombo);
-            toolbar.Children.Add(approvalGroup);
-
-            _tokenLabel = Theme.Text("", 11.5, false, true);
-            _tokenLabel.VerticalAlignment = VerticalAlignment.Center;
-            _tokenLabel.Margin = new Thickness(0, 4, 0, 2);
-            _tokenLabel.MaxWidth = 300;
-            _tokenLabel.TextWrapping = TextWrapping.NoWrap;
-            _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-            toolbar.Children.Add(_tokenLabel);
-
-            DockPanel.SetDock(toolbar, Dock.Top);
-            root.Children.Add(toolbar);
-
             var divider = Theme.Divider();
-            divider.Margin = new Thickness(10, 4, 10, 0);
+            divider.Margin = new Thickness(12, 2, 12, 0);
             DockPanel.SetDock(divider, Dock.Top);
             root.Children.Add(divider);
 
-            // ----- Trạng thái (Grid 2 cột để chữ dài không bị tràn biên phải) -----
-            var statusBar = new Grid { Margin = new Thickness(12, 2, 10, 6) };
+            // ----- Trạng thái: chấm + chữ trái, token phải -----
+            var statusBar = new Grid { Margin = new Thickness(14, 2, 12, 7) };
             statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _statusDot = new Ellipse
             {
                 Width = 8,
@@ -224,49 +191,100 @@ namespace VibeLor.VS2022
             _status.ToolTip = "Sẵn sàng.";
             Grid.SetColumn(_status, 1);
             statusBar.Children.Add(_status);
+            _tokenLabel = Theme.Text("", 11, false, true);
+            _tokenLabel.VerticalAlignment = VerticalAlignment.Center;
+            _tokenLabel.Margin = new Thickness(10, 0, 0, 0);
+            _tokenLabel.TextWrapping = TextWrapping.NoWrap;
+            _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            _tokenLabel.MaxWidth = 220;
+            Grid.SetColumn(_tokenLabel, 2);
+            statusBar.Children.Add(_tokenLabel);
             DockPanel.SetDock(statusBar, Dock.Bottom);
             root.Children.Add(statusBar);
 
-            // ----- Ô nhập -----
+            // ----- Composer ghim đáy kiểu Cline: ô nhập trên, hàng điều khiển dưới
+            // (model chọn từ list gateway · chế độ · duyệt · Gửi/Dừng) -----
             var inputCard = Theme.Card();
-            inputCard.Margin = new Thickness(10, 4, 10, 2);
+            inputCard.Margin = new Thickness(12, 4, 12, 2);
             inputCard.Padding = new Thickness(10, 8, 10, 8);
+            inputCard.CornerRadius = new CornerRadius(14);
             var inputStack = new StackPanel();
-
-            var inputBar = new Grid();
-            inputBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            inputBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var inputHost = new Grid();
             _input = Theme.Input(true);
-            _input.MinHeight = 44;
-            _input.MaxHeight = 140;
+            _input.MinHeight = 42;
+            _input.MaxHeight = 150;
             _input.Padding = new Thickness(4, 4, 4, 4);
             _input.BorderThickness = new Thickness(0);
             _input.Background = Brushes.Transparent;
-            _input.ToolTip = "Nhập yêu cầu. Enter gửi, Shift+Enter xuống dòng. @duong/dan/file hoặc @thu-muc để đính kèm.";
+            _input.ToolTip = "Nhập yêu cầu. Enter gửi, Shift+Enter xuống dòng. @duong/dan/file hoặc @thu-muc để đính kèm. Lệnh tắt: /fix /test /review /explain /comment.";
             _input.TextChanged += (s, e) => UpdateInputState();
             _input.PreviewKeyDown += OnInputPreviewKeyDown;
+            _input.GotKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.Accent;
+            _input.LostKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.BorderSoftBrush;
             inputHost.Children.Add(_input);
 
-            _placeholder = Theme.Text("Nhập yêu cầu… (@file hoặc @thu-muc để đính kèm)", 12.5, false, true);
-            _placeholder.Opacity = 0.52;
-            _placeholder.Margin = new Thickness(6, 4, 4, 4);
+            _placeholder = Theme.Text("Nhập yêu cầu…  (@file đính kèm · /fix /test /comment)", 12.5, false, true);
+            _placeholder.Margin = new Thickness(6, 5, 4, 4);
             _placeholder.IsHitTestVisible = false;
             inputHost.Children.Add(_placeholder);
+            inputStack.Children.Add(inputHost);
 
-            Grid.SetColumn(inputHost, 0);
-            inputBar.Children.Add(inputHost);
+            var composerBar = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+            composerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            composerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var actionButtons = new Grid { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(8, 0, 0, 0) };
-            _sendBtn = Theme.Button("Gửi", true);
+            var pickers = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            _modelCombo = Theme.Combo(150);
+            _modelCombo.MaxWidth = 250;
+            _modelCombo.Margin = new Thickness(0, 2, 6, 2);
+            _modelCombo.ToolTip = "Chọn model từ danh sách gateway trả về (bấm để xổ list; đổi model áp dụng ngay lượt sau)";
+            _modelCombo.SelectionChanged += OnModelComboSelectionChanged;
+            _modelCombo.DropDownOpened += (s, e) =>
+            {
+                if (!_loadingModels &&
+                    !string.Equals(_modelsLoadedFor, ApiClient.NormalizeBaseUrl(_settings.BaseUrl), StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(_settings.BaseUrl))
+                    FireAndObserve(LoadChatModelsAsync());
+            };
+            pickers.Children.Add(_modelCombo);
+
+            _modeCombo = Theme.Combo(new[] { "Agent", "Chat", "Plan" },
+                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 76);
+            _modeCombo.Margin = new Thickness(0, 2, 6, 2);
+            _modeCombo.ToolTip = "Agent: tự sửa/build/test. Chat: hỏi đáp. Plan: chỉ lập kế hoạch.";
+            _modeCombo.SelectionChanged += (s, e) =>
+            {
+                if (_suppressToolbarSync || _modeCombo.SelectedIndex < 0) return;
+                _settings.Mode = _modeCombo.SelectedIndex == 1 ? AgentMode.Chat
+                    : _modeCombo.SelectedIndex == 2 ? AgentMode.Plan : AgentMode.Agent;
+                SaveSettingsSafe();
+            };
+            pickers.Children.Add(_modeCombo);
+
+            _approvalCombo = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
+                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 94);
+            _approvalCombo.Margin = new Thickness(0, 2, 6, 2);
+            _approvalCombo.ToolTip = "Duyệt thay đổi — Ask: hỏi trước mọi thay đổi. AutoEdit: tự sửa/tạo file. FullAuto: tự làm hết. Custom: tick từng loại trong Cài đặt.";
+            _approvalCombo.SelectionChanged += (s, e) =>
+            {
+                if (_suppressToolbarSync || _approvalCombo.SelectedIndex < 0) return;
+                _settings.ApplyApprovalPreset((ApprovalMode)_approvalCombo.SelectedIndex);
+                SaveSettingsSafe();
+            };
+            pickers.Children.Add(_approvalCombo);
+            Grid.SetColumn(pickers, 0);
+            composerBar.Children.Add(pickers);
+
+            var actionButtons = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            _sendBtn = Theme.Button("Gửi ↑", true);
             _sendBtn.Margin = new Thickness(0);
-            _sendBtn.Padding = new Thickness(14, 6, 14, 7);
+            _sendBtn.Padding = new Thickness(16, 7, 16, 8);
             _sendBtn.ToolTip = "Gửi yêu cầu (Enter)";
             _sendBtn.Click += OnSendClick;
             _stopBtn = Theme.Button("Dừng");
             _stopBtn.Margin = new Thickness(0);
-            _stopBtn.Padding = new Thickness(14, 6, 14, 7);
+            _stopBtn.Padding = new Thickness(16, 7, 16, 8);
             _stopBtn.Foreground = Theme.Danger;
             _stopBtn.BorderBrush = Theme.Danger;
             _stopBtn.Visibility = Visibility.Collapsed;
@@ -275,19 +293,19 @@ namespace VibeLor.VS2022
             actionButtons.Children.Add(_sendBtn);
             actionButtons.Children.Add(_stopBtn);
             Grid.SetColumn(actionButtons, 1);
-            inputBar.Children.Add(actionButtons);
+            composerBar.Children.Add(actionButtons);
+            inputStack.Children.Add(composerBar);
 
-            inputStack.Children.Add(inputBar);
-            var hint = Theme.Text("Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+Shift+I mở VibeLor",
-                11, false, true);
+            var hint = Theme.Text("Enter gửi · Shift+Enter xuống dòng · bôi đen code chuột phải > VibeLor",
+                10.5, false, true);
             hint.Margin = new Thickness(2, 6, 0, 0);
             inputStack.Children.Add(hint);
             inputCard.Child = inputStack;
             DockPanel.SetDock(inputCard, Dock.Bottom);
             root.Children.Add(inputCard);
 
-            // ----- Tin nhắn -----
-            _messages = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+            // ----- Tin nhắn + nút nổi cuộn xuống cuối khi đang đọc lại phía trên -----
+            _messages = new StackPanel { Margin = new Thickness(0, 4, 0, 10) };
             _scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -295,8 +313,19 @@ namespace VibeLor.VS2022
                 Content = _messages
             };
             _scroll.ScrollChanged += OnMessagesScrollChanged;
-            root.Children.Add(_scroll);
+            var messagesHost = new Grid();
+            messagesHost.Children.Add(_scroll);
+            _scrollDownBtn = Theme.Button("↓ Xuống cuối");
+            _scrollDownBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            _scrollDownBtn.VerticalAlignment = VerticalAlignment.Bottom;
+            _scrollDownBtn.Margin = new Thickness(0, 0, 18, 12);
+            _scrollDownBtn.Padding = new Thickness(10, 4, 10, 5);
+            _scrollDownBtn.Visibility = Visibility.Collapsed;
+            _scrollDownBtn.Click += (s, e) => { _autoScroll = true; _scroll.ScrollToEnd(); };
+            messagesHost.Children.Add(_scrollDownBtn);
+            root.Children.Add(messagesHost);
             Content = root;
+            RefreshModelComboFromCache();
             UpdateTokenLabel();
             UpdateInputState();
         }
@@ -344,6 +373,8 @@ namespace VibeLor.VS2022
             {
                 _scroll.ScrollToEnd();
             }
+            if (_scrollDownBtn != null)
+                _scrollDownBtn.Visibility = _autoScroll ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void UpdateInputState()
@@ -360,22 +391,14 @@ namespace VibeLor.VS2022
             if (_settingsBtn != null) _settingsBtn.IsEnabled = !running;
             if (_modeCombo != null) _modeCombo.IsEnabled = !running;
             if (_approvalCombo != null) _approvalCombo.IsEnabled = !running;
-        }
-
-        private static TextBlock ToolbarLabel(string text)
-        {
-            var tb = Theme.Text(text, 11.5, false, true);
-            tb.TextWrapping = TextWrapping.NoWrap;
-            tb.VerticalAlignment = VerticalAlignment.Center;
-            tb.Margin = new Thickness(0, 0, 5, 0);
-            return tb;
+            if (_modelCombo != null) _modelCombo.IsEnabled = !running;
         }
 
         private string ModelCaption()
         {
             return string.IsNullOrWhiteSpace(_settings.BaseUrl)
                 ? "Chưa cấu hình API — bấm Cài đặt"
-                : _settings.Model + " · " + ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
+                : ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
         }
 
         private void RefreshModelCaption()
@@ -383,24 +406,121 @@ namespace VibeLor.VS2022
             string caption = ModelCaption();
             _modelLabel.Text = caption;
             _modelLabel.ToolTip = caption;
+            RefreshModelComboFromCache();
+        }
+
+        /// <summary>Nạp dropdown model từ cache (mở VS là chọn được ngay);
+        /// chưa có cache thì chỉ hiện model đang chọn, xổ dropdown mới tải.</summary>
+        private void RefreshModelComboFromCache()
+        {
+            if (_modelCombo == null) return;
+            var items = new System.Collections.Generic.List<string>();
+            if (_settings.CachedModels != null && _settings.CachedModels.Count > 0 &&
+                string.Equals(ApiClient.NormalizeBaseUrl(_settings.CachedModelsBaseUrl),
+                    ApiClient.NormalizeBaseUrl(_settings.BaseUrl), StringComparison.OrdinalIgnoreCase))
+            {
+                items = ApiClient.FilterChatModels(
+                    new System.Collections.Generic.List<string>(_settings.CachedModels), _settings.Model);
+                _modelsLoadedFor = ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
+            }
+            SetModelComboItems(items);
+        }
+
+        private void SetModelComboItems(System.Collections.Generic.List<string> items)
+        {
+            if (_modelCombo == null) return;
+            if (!string.IsNullOrWhiteSpace(_settings.Model) &&
+                !items.Exists(m => string.Equals(m, _settings.Model, StringComparison.OrdinalIgnoreCase)))
+                items.Insert(0, _settings.Model);
+            _suppressToolbarSync = true;
+            try
+            {
+                _modelCombo.Items.Clear();
+                foreach (var m in items) _modelCombo.Items.Add(m);
+                _modelCombo.SelectedItem = _settings.Model;
+                if (_modelCombo.SelectedIndex < 0 && _modelCombo.Items.Count > 0)
+                    _modelCombo.SelectedIndex = 0;
+            }
+            finally { _suppressToolbarSync = false; }
+        }
+
+        private void OnModelComboSelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressToolbarSync) return;
+            string picked = _modelCombo.SelectedItem as string;
+            if (string.IsNullOrWhiteSpace(picked) ||
+                string.Equals(picked, _settings.Model, StringComparison.Ordinal)) return;
+            _settings.Model = picked;
+            SaveSettingsSafe();
+            SetStatus("Đã đổi model: " + picked, Theme.Success);
+        }
+
+        /// <summary>Tải list model khi xổ dropdown lần đầu (hoặc sau khi đổi
+        /// Base URL trong Cài đặt): chọn ngay trong chat, không phải vào Cài đặt
+        /// gõ tay. Lỗi thì giữ list cũ + báo ở dòng trạng thái.</summary>
+        private async Task LoadChatModelsAsync()
+        {
+            if (_loadingModels || string.IsNullOrWhiteSpace(_settings.BaseUrl)) return;
+            _loadingModels = true;
+            SetStatus("Đang tải danh sách model…", Theme.Accent);
+            try
+            {
+                var client = new ApiClient(_settings);
+                using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                {
+                    var models = await client.ListModelsAsync(cts.Token);
+                    _settings.CachedModels = models;
+                    _settings.CachedModelsBaseUrl = ApiClient.NormalizeBaseUrl(_settings.BaseUrl);
+                    _modelsLoadedFor = _settings.CachedModelsBaseUrl;
+                    SaveSettingsSafe();
+                    SetModelComboItems(ApiClient.FilterChatModels(models, _settings.Model));
+                    SetStatus(models.Count == 0
+                        ? "Gateway không trả model nào — vào Cài đặt gõ tay."
+                        : "Gateway có " + models.Count + " model — bấm để chọn.", Theme.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Chưa tải được list model: " + ex.Message, Theme.Warning);
+            }
+            finally { _loadingModels = false; }
         }
 
         private void SetStatus(string text, Brush dot)
         {
+            _statusBase = text;
             _status.Text = text;
             _status.ToolTip = text;
             _statusDot.Fill = dot;
+        }
+
+        /// Đồng hồ sống: đang chạy bao lâu, im lặng bao lâu — user biết AI còn sống hay đang chờ gateway.
+        private void TickHeartbeat()
+        {
+            if (_cts == null || _status == null) return;
+            int elapsed = (int)(DateTime.UtcNow - _runStartedUtc).TotalSeconds;
+            int idle = (int)(DateTime.UtcNow - _lastEventUtc).TotalSeconds;
+            int idleLimit = Math.Max(15, _settings.StreamIdleTimeoutSeconds);
+            string alive = idle < 8 ? "model đang phản hồi"
+                : idle < 30 ? "đang chờ chữ tiếp theo " + idle + "s"
+                : "chưa có phản hồi mới " + idle + "s — còn " + Math.Max(0, idleLimit - idle) +
+                  "s nữa sẽ báo timeout im lặng";
+            _status.Text = _statusBase + "  •  " + elapsed + "s  •  " + alive;
+            _status.ToolTip = _status.Text;
+            if (_statusDot != null)
+                _statusDot.Fill = idle >= 30 ? Theme.Warning : Theme.Accent;
         }
 
         private void ShowWelcome()
         {
             var card = Theme.Card();
             var panel = new StackPanel();
-            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.Accent));
+            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Sẵn sàng"));
             panel.Children.Add(Theme.Text("Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, true));
             var body = Theme.Text(
                 "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong — duyệt diff theo Ask/AutoEdit/FullAuto.\n" +
-                "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải: Giải thích / Sửa lỗi / Refactor / Viết test.",
+                "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải > VibeLor: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.\n" +
+                "Chọn model ngay ở hàng dưới ô nhập; lệnh tắt /fix /test /review /explain /comment.",
                 12.5, false, true);
             body.Margin = new Thickness(0, 4, 0, 10);
             panel.Children.Add(body);
@@ -475,6 +595,7 @@ namespace VibeLor.VS2022
             _streamDirty = false;
             _streamingCard = null;
             _streamingText = null;
+            _streamingPanel = null;
             _streamingBuffer.Clear();
             if (_cts != null)
             {
@@ -516,7 +637,7 @@ namespace VibeLor.VS2022
 
         private async Task SendAsync()
         {
-            string task = _input.Text.Trim();
+            string task = PromptShortcuts.Expand(_input.Text.Trim());
             if (task.Length == 0 || _cts != null) return;
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl) || string.IsNullOrWhiteSpace(_settings.Model))
             {
@@ -536,9 +657,12 @@ namespace VibeLor.VS2022
             _stopBtn.Visibility = Visibility.Visible;
             _stopBtn.IsEnabled = true;
             UpdateInputState();
+            _runStartedUtc = DateTime.UtcNow;
+            _lastEventUtc = DateTime.UtcNow;
             SetStatus("Đang làm việc…", Theme.Accent);
             _streamingCard = null;
             _streamingText = null;
+            _streamingPanel = null;
             _streamingBuffer.Clear();
             _streamDirty = false;
 
@@ -551,7 +675,7 @@ namespace VibeLor.VS2022
                 });
                 if (runId == _activeRunId)
                 {
-                    FlushStreamingRender();
+                    FinalizeStreamingCard();
                     SetStatus("Xong.", Theme.Success);
                 }
             }
@@ -559,7 +683,7 @@ namespace VibeLor.VS2022
             {
                 if (runId == _activeRunId)
                 {
-                    FlushStreamingRender();
+                    FinalizeStreamingCard();
                     SetStatus("Đã dừng.", Theme.Warning);
                     AddSystemCard("Đã dừng theo yêu cầu. Thay đổi đã áp dụng vẫn giữ, bấm Undo hoặc Checkpoint để hoàn tác.");
                 }
@@ -568,7 +692,7 @@ namespace VibeLor.VS2022
             {
                 if (runId == _activeRunId)
                 {
-                    FlushStreamingRender();
+                    FinalizeStreamingCard();
                     SetStatus("Lỗi.", Theme.Danger);
                     AddErrorCard(ex.Message);
                 }
@@ -621,6 +745,7 @@ namespace VibeLor.VS2022
 
         private void OnAgentEvent(int runId, AgentEvent ev)
         {
+            _lastEventUtc = DateTime.UtcNow;
             if (ev.Kind == "text")
             {
                 // Gộp chunk: không BeginInvoke từng token làm ngập dispatcher
@@ -652,28 +777,25 @@ namespace VibeLor.VS2022
                         SetStatus("Đang suy luận…", Theme.Accent);
                         break;
                     case "tool_start":
-                        FlushStreamingRender();
-                        _streamingCard = null;
-                        _streamingText = null;
-                        _streamingBuffer.Clear();
-                        AddToolCard(ev.Text, null, false, null);
+                        FinalizeStreamingCard();
+                        AddToolAction(ev.Call != null ? ev.Call.Name : null, ev.Text);
                         SetStatus(ev.Text + "…", Theme.Accent);
                         break;
                     case "tool_result":
-                        AddToolResult(ev.Result);
+                        AddToolResult(ev.Result, ev.Call != null ? ev.Call.Name : null);
                         break;
                     case "usage":
                         UpdateTokenLabel();
                         break;
                     case "error":
-                        FlushStreamingRender();
+                        FinalizeStreamingCard();
                         AddErrorCard(ev.Text);
                         break;
                     case "step":
                         SetStatus(ev.Text + "…", Theme.Accent);
                         break;
                     case "done":
-                        FlushStreamingRender();
+                        FinalizeStreamingCard();
                         break;
                 }
               }
@@ -706,36 +828,61 @@ namespace VibeLor.VS2022
         private void EnsureStreamingCard()
         {
             if (_streamingCard != null) return;
-            var panel = new StackPanel();
-            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.Accent));
+            _streamingPanel = new StackPanel();
+            _streamingPanel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Trả lời"));
             _streamingText = Theme.Text("");
-            panel.Children.Add(_streamingText);
+            _streamingPanel.Children.Add(_streamingText);
             _streamingCard = Theme.Card();
-            _streamingCard.Child = panel;
+            _streamingCard.Child = _streamingPanel;
             _messages.Children.Add(_streamingCard);
+            ScrollToEndIfPinned();
+        }
+
+        /// <summary>Stream xong: dựng lại thẻ AI thành block thật (đoạn văn +
+        /// code block có header/copy/tô màu) thay cho text phẳng lúc đang stream.</summary>
+        private void FinalizeStreamingCard()
+        {
+            DrainPendingStreamText();
+            if (_streamingPanel == null || _streamingCard == null)
+            {
+                _streamingBuffer.Clear();
+                return;
+            }
+            string snapshot = _streamingBuffer.ToString();
+            var panel = _streamingPanel;
+            var card = _streamingCard;
+            _streamingPanel = null;
+            _streamingCard = null;
+            _streamingText = null;
+            _streamingBuffer.Clear();
+            _streamDirty = false;
+            if (snapshot.Trim().Length == 0)
+            {
+                _messages.Children.Remove(card);
+                return;
+            }
+            // Bỏ TextBlock stream phẳng (phần tử cuối), giữ RoleHeader ở đầu.
+            while (panel.Children.Count > 1)
+                panel.Children.RemoveAt(panel.Children.Count - 1);
+            string shown = snapshot.Length > 60000
+                ? snapshot.Substring(0, 60000) + "\n\n…(phần sau đã cắt khi hiển thị, chuột phải Sao chép để lấy toàn bộ)"
+                : snapshot;
+            RenderMarkdownBlocks(panel, shown);
+            card.ContextMenu = Theme.CopyMenu(() => snapshot);
             ScrollToEndIfPinned();
         }
 
         private void AddUserCard(string text)
         {
+            // Thẻ user full-width nền nhấn nhẹ (kiểu Cline): đọc rõ ở khung hẹp,
+            // code bôi đen gửi kèm hiện thành code block thật.
             var card = Theme.Card();
-            card.Background = Theme.Accent;
-            card.BorderBrush = Theme.AccentDark;
-            card.CornerRadius = new CornerRadius(12, 12, 3, 12);
-            card.Margin = new Thickness(28, 4, 10, 4);
+            card.Background = Theme.SurfaceAltBrush;
             card.ContextMenu = Theme.CopyMenu(() => text);
             var panel = new StackPanel();
-            var role = Theme.Text("BẠN", 10.5, true);
-            role.Foreground = Brushes.White;
-            role.Opacity = 0.88;
-            role.Margin = new Thickness(0, 0, 0, 4);
-            panel.Children.Add(role);
-            var tb = Theme.Text(text);
-            tb.Foreground = Brushes.White;
-            panel.Children.Add(tb);
+            panel.Children.Add(Theme.RoleHeader("Bạn", Theme.Accent, "Yêu cầu"));
+            RenderMarkdownBlocks(panel, text);
             card.Child = panel;
-            card.HorizontalAlignment = HorizontalAlignment.Right;
-            card.MaxWidth = 720;
             _messages.Children.Add(card);
             ScrollToEndIfPinned();
         }
@@ -744,7 +891,10 @@ namespace VibeLor.VS2022
         {
             var card = Theme.AccentCard(Theme.Warning);
             card.ContextMenu = Theme.CopyMenu(() => text);
-            Theme.SetAccentCardContent(card, Theme.Text(text, 12.5, false, true));
+            var panel = new StackPanel();
+            panel.Children.Add(Theme.RoleHeader("Hệ thống", Theme.Warning, "Thông báo"));
+            panel.Children.Add(Theme.Text(text, 12.5, false, true));
+            Theme.SetAccentCardContent(card, panel);
             _messages.Children.Add(card);
             ScrollToEndIfPinned();
         }
@@ -753,94 +903,222 @@ namespace VibeLor.VS2022
         {
             var card = Theme.AccentCard(Theme.Danger);
             card.ContextMenu = Theme.CopyMenu(() => text);
-            var tb = Theme.Text("⚠ " + text);
+            var panel = new StackPanel();
+            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.Danger, "Lỗi"));
+            var tb = Theme.Text(text);
             tb.Foreground = Theme.Danger;
-            Theme.SetAccentCardContent(card, tb);
+            panel.Children.Add(tb);
+            Theme.SetAccentCardContent(card, panel);
             _messages.Children.Add(card);
             ScrollToEndIfPinned();
         }
 
-        private void AddToolCard(string title, string body, bool isError, FileChange change)
+        /// <summary>Nhãn chức năng tiếng Việt cho từng tool, để nhận diện rõ
+        /// AI đang thực hiện hành động gì (kèm tên tool gốc dạng chip mono).</summary>
+        private static string ToolLabel(string toolName)
         {
-            var card = Theme.AccentCard(isError ? Theme.Danger : Theme.Accent);
-            card.ContextMenu = Theme.CopyMenu(() => string.IsNullOrEmpty(body) ? title : title + "\n" + body);
+            switch (toolName)
+            {
+                case "read_file": return "Đọc file";
+                case "list_files": return "Liệt kê file";
+                case "search_text": return "Tìm trong code";
+                case "edit_file": return "Sửa file";
+                case "write_file": return "Ghi file";
+                case "create_file": return "Tạo file";
+                case "delete_file": return "Xóa file";
+                case "run_terminal": return "Chạy lệnh";
+                case "build_solution": return "Build";
+                case "run_tests": return "Chạy test";
+                case "git_status": return "Git status";
+                case "git_diff": return "Git diff";
+                case "get_diagnostics": return "Đọc lỗi (Error List)";
+                case "open_file": return "Mở file";
+                case "ask_user_options": return "Hỏi chọn phương án";
+                default: return string.IsNullOrEmpty(toolName) ? "Hành động" : toolName;
+            }
+        }
+
+        private StackPanel _pendingToolPanel;
+        private TextBlock _pendingToolStatus;
+        private Ellipse _pendingToolDot;
+
+        private static Border BadgeChip(string text, Brush fg, Brush bg)
+        {
+            return new Border
+            {
+                Background = bg,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(7, 1, 7, 2),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontFamily = Theme.UiFont,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = fg
+                }
+            };
+        }
+
+        /// <summary>Thẻ HÀNH ĐỘNG: phân biệt rõ với thẻ Trả lời chat thường bằng
+        /// thanh màu trái + badge HÀNH ĐỘNG + nhãn chức năng + chip tên tool +
+        /// trạng thái Đang chạy/Xong/Lỗi. Kết quả tool gộp vào cùng thẻ này.</summary>
+        private void AddToolAction(string toolName, string title)
+        {
+            var card = Theme.AccentCard(Theme.Accent);
+            card.ContextMenu = Theme.CopyMenu(() => title);
             var panel = new StackPanel();
 
             var headRow = new Grid();
+            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var head = Theme.Text((isError ? "✖ " : "⚙ ") + title, 12.5, true);
-            if (isError) head.Foreground = Theme.Danger;
-            Grid.SetColumn(head, 0);
-            headRow.Children.Add(head);
 
-            if (change != null && !string.IsNullOrEmpty(change.Diff))
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _pendingToolDot = new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = Theme.Accent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 7, 0)
+            };
+            left.Children.Add(_pendingToolDot);
+            left.Children.Add(BadgeChip("HÀNH ĐỘNG", Theme.Accent, Theme.AccentSoftBg));
+            var func = Theme.Text(ToolLabel(toolName), 12.5, true);
+            func.VerticalAlignment = VerticalAlignment.Center;
+            left.Children.Add(func);
+            if (!string.IsNullOrEmpty(toolName))
+            {
+                var chip = BadgeChip(toolName, Theme.MutedBrush, Theme.CodeBrush);
+                ((TextBlock)chip.Child).FontFamily = Theme.CodeFont;
+                chip.Margin = new Thickness(7, 0, 0, 0);
+                left.Children.Add(chip);
+            }
+            Grid.SetColumn(left, 0);
+            headRow.Children.Add(left);
+
+            _pendingToolStatus = Theme.Text("Đang chạy…", 11, false, true);
+            _pendingToolStatus.VerticalAlignment = VerticalAlignment.Center;
+            _pendingToolStatus.Margin = new Thickness(8, 0, 0, 0);
+            Grid.SetColumn(_pendingToolStatus, 2);
+            headRow.Children.Add(_pendingToolStatus);
+            panel.Children.Add(headRow);
+
+            if (!string.IsNullOrWhiteSpace(title) &&
+                !string.Equals(title.Trim(), ToolLabel(toolName), StringComparison.OrdinalIgnoreCase))
+            {
+                var detail = Theme.Text(title, 12, false, true);
+                detail.FontFamily = Theme.CodeFont;
+                detail.Margin = new Thickness(15, 3, 0, 0);
+                detail.TextWrapping = TextWrapping.NoWrap;
+                detail.TextTrimming = TextTrimming.CharacterEllipsis;
+                detail.ToolTip = title;
+                panel.Children.Add(detail);
+            }
+
+            Theme.SetAccentCardContent(card, panel);
+            _messages.Children.Add(card);
+            _pendingToolPanel = panel;
+            ScrollToEndIfPinned();
+        }
+
+        private void AddToolBody(StackPanel panel, string body, FileChange change)
+        {
+            if (string.IsNullOrEmpty(body)) return;
+            bool isDiff = change != null && !string.IsNullOrEmpty(change.Diff);
+            var tb = new TextBlock
+            {
+                FontFamily = Theme.CodeFont,
+                FontSize = 11.5,
+                TextWrapping = isDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                LineHeight = 16,
+                Padding = new Thickness(2, 2, 2, 2)
+            };
+            Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+            string shown = body.Length > 20000 ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, Sao chép để lấy toàn bộ)" : body;
+            if (isDiff) Theme.RenderDiffLines(tb, shown, false);
+            else tb.Text = shown;
+
+            var innerScroll = new ScrollViewer
+            {
+                Content = tb,
+                MaxHeight = 300,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
+            };
+            Theme.ForwardMouseWheelToParent(innerScroll, _scroll);
+            var codeCard = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Background = Theme.CodeBrush,
+                BorderBrush = Theme.BorderSoftBrush,
+                Margin = new Thickness(0, 5, 0, 2),
+                Padding = new Thickness(6, 4, 6, 5),
+                Child = innerScroll
+            };
+            panel.Children.Add(Theme.DetailExpander(isDiff ? "Xem diff" : "Chi tiết kết quả", codeCard));
+        }
+
+        private void AddToolResult(ToolResult result, string toolName)
+        {
+            if (result == null) return;
+            string body = result.Change != null ? result.Change.Diff : result.Output;
+            if (_pendingToolPanel == null)
+                AddToolAction(toolName, result.Change != null ? result.Change.Path : "");
+            var panel = _pendingToolPanel;
+            _pendingToolPanel = null;
+
+            // Dòng kết quả trong cùng thẻ hành động: Xong/Lỗi + thống kê diff.
+            var resultRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Margin = new Thickness(15, 5, 0, 0)
+            };
+            var resultLabel = Theme.Text(result.IsError ? "Lỗi" : "Xong", 11.5, true);
+            resultLabel.Foreground = result.IsError ? Theme.Danger : Theme.Success;
+            resultRow.Children.Add(resultLabel);
+            if (result.Change != null && !string.IsNullOrEmpty(result.Change.Diff))
             {
                 int added, removed;
-                Theme.CountDiffStats(change.Diff, out added, out removed);
+                Theme.CountDiffStats(result.Change.Diff, out added, out removed);
                 if (added > 0 || removed > 0)
                 {
                     var stats = new TextBlock
                     {
                         FontSize = 11.5,
                         FontFamily = Theme.UiFont,
-                        Margin = new Thickness(8, 2, 0, 0),
+                        Margin = new Thickness(8, 0, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     stats.Inlines.Add(new Run("+" + added) { Foreground = Theme.Success, FontWeight = FontWeights.SemiBold });
                     stats.Inlines.Add(new Run("  −" + removed) { Foreground = Theme.Danger, FontWeight = FontWeights.SemiBold });
-                    Grid.SetColumn(stats, 1);
-                    headRow.Children.Add(stats);
+                    resultRow.Children.Add(stats);
                 }
             }
-            panel.Children.Add(headRow);
+            panel.Children.Add(resultRow);
+            AddToolBody(panel, body, result.Change);
 
-            if (!string.IsNullOrEmpty(body))
+            if (_pendingToolStatus != null)
             {
-                bool isDiff = change != null && !string.IsNullOrEmpty(change.Diff);
-                var tb = new TextBlock
-                {
-                    FontFamily = Theme.CodeFont,
-                    FontSize = 11.5,
-                    TextWrapping = isDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
-                    LineHeight = 16,
-                    Padding = new Thickness(2, 2, 2, 2)
-                };
-                Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-                string shown = body.Length > 20000 ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, Sao chép để lấy toàn bộ)" : body;
-                if (isDiff) Theme.RenderDiffLines(tb, shown, false);
-                else tb.Text = shown;
-
-                var innerScroll = new ScrollViewer
-                {
-                    Content = tb,
-                    MaxHeight = 280,
-                    Margin = new Thickness(0, 4, 0, 0),
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
-                };
-                Theme.ForwardMouseWheelToParent(innerScroll, _scroll);
-
-                var expander = Theme.DetailExpander(isDiff ? "Xem diff" : "Chi tiết", innerScroll);
-                panel.Children.Add(expander);
+                _pendingToolStatus.Text = result.IsError ? "Lỗi" : "Xong";
+                _pendingToolStatus.Foreground = result.IsError ? Theme.Danger : Theme.Success;
+                _pendingToolStatus = null;
             }
-            Theme.SetAccentCardContent(card, panel);
-            _messages.Children.Add(card);
+            if (_pendingToolDot != null)
+            {
+                _pendingToolDot.Fill = result.IsError ? Theme.Danger : Theme.Success;
+                _pendingToolDot = null;
+            }
             ScrollToEndIfPinned();
         }
 
-        private void AddToolResult(ToolResult result)
-        {
-            if (result == null) return;
-            string title = result.IsError ? "Lỗi tool" : "Kết quả";
-            if (result.Change != null)
-                title = (result.Change.Deleted ? "Đã xóa " : "Đã sửa ") + result.Change.Path;
-            string body = result.Change != null ? result.Change.Diff : result.Output;
-            AddToolCard(title, body, result.IsError, result.Change);
-        }
-
-        /// <summary>Markdown nhẹ cho streaming: khối ```code```, **đậm**, `code` nội dòng,
-        /// tiêu đề # (chỉ khi sau dấu # có khoảng trắng). Đủ đọc, không cần thư viện ngoài.</summary>
+        /// <summary>Markdown nhẹ khi đang stream (1 TextBlock, rẻ): khối ```code```
+        /// hiện font mono nền code, **đậm**, `code` nội dòng, tiêu đề #.
+        /// Stream xong thì FinalizeStreamingCard dựng lại thành block thật.</summary>
         private void RenderMarkdown(TextBlock target, string text)
         {
             target.Inlines.Clear();
@@ -860,7 +1138,7 @@ namespace VibeLor.VS2022
                     {
                         FontFamily = Theme.CodeFont,
                         FontSize = 12,
-                        Background = Theme.CodeBlockBg
+                        Background = Theme.CodeBrush
                     };
                     target.Inlines.Add(run);
                 }
@@ -869,6 +1147,178 @@ namespace VibeLor.VS2022
                     AddInlineMarkdown(target, parts[i]);
                 }
             }
+        }
+
+        /// <summary>Dựng nội dung tin nhắn thành từng block rõ ràng: đoạn văn,
+        /// tiêu đề, danh sách, và CODE BLOCK thật (thẻ nền code, header ngôn ngữ
+        /// + nút Sao chép, cuộn ngang riêng, tô màu cú pháp) — code không còn
+        /// hiển thị như text thường (user chốt 30/12/2026).</summary>
+        private void RenderMarkdownBlocks(StackPanel panel, string text)
+        {
+            string[] lines = (text ?? "").Replace("\r\n", "\n").Split('\n');
+            var paragraph = new System.Collections.Generic.List<string>();
+            int i = 0;
+            while (i < lines.Length)
+            {
+                string trimmed = lines[i].TrimStart();
+                if (trimmed.StartsWith("```"))
+                {
+                    FlushParagraph(panel, paragraph);
+                    string lang = trimmed.Substring(3).Trim();
+                    var code = new StringBuilder();
+                    i++;
+                    while (i < lines.Length && !lines[i].TrimStart().StartsWith("```"))
+                    {
+                        code.AppendLine(lines[i]);
+                        i++;
+                    }
+                    i++; // bỏ dòng ``` đóng (nếu có)
+                    panel.Children.Add(BuildCodeBlock(lang, code.ToString().TrimEnd('\n', '\r')));
+                    continue;
+                }
+                if (string.IsNullOrWhiteSpace(lines[i]))
+                {
+                    FlushParagraph(panel, paragraph);
+                    i++;
+                    continue;
+                }
+                paragraph.Add(lines[i]);
+                i++;
+            }
+            FlushParagraph(panel, paragraph);
+        }
+
+        private void FlushParagraph(StackPanel panel, System.Collections.Generic.List<string> lines)
+        {
+            if (lines.Count == 0) return;
+            var tb = Theme.Text("");
+            tb.Margin = new Thickness(0, 1, 0, 5);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                string line;
+                bool heading = IsMarkdownHeading(lines[i], out line);
+                string shown = line;
+                string t = shown.TrimStart();
+                if (!heading && (t.StartsWith("- ") || t.StartsWith("* ")))
+                    shown = "•  " + t.Substring(2);
+                AddBoldAndCode(tb, shown, heading);
+                if (i < lines.Count - 1) tb.Inlines.Add(new LineBreak());
+            }
+            panel.Children.Add(tb);
+            lines.Clear();
+        }
+
+        private Border BuildCodeBlock(string lang, string code)
+        {
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Background = Theme.CodeBrush,
+                BorderBrush = Theme.BorderSoftBrush,
+                Margin = new Thickness(0, 3, 0, 8),
+                Padding = new Thickness(0)
+            };
+            var stack = new StackPanel();
+
+            var headRow = new Grid { Margin = new Thickness(10, 5, 6, 3) };
+            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var langLabel = Theme.Text(string.IsNullOrWhiteSpace(lang) ? "CODE" : lang.ToUpperInvariant(),
+                10.5, true, true);
+            langLabel.FontFamily = Theme.CodeFont;
+            langLabel.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(langLabel, 0);
+            headRow.Children.Add(langLabel);
+            string codeCopy = code;
+            var copyBtn = Theme.GhostButton("Sao chép");
+            copyBtn.FontSize = 11;
+            copyBtn.Padding = new Thickness(7, 2, 7, 3);
+            copyBtn.Click += (s, e) =>
+            {
+                try { Clipboard.SetText(codeCopy); copyBtn.Content = "Đã chép"; }
+                catch { /* clipboard bị khóa tạm thời */ }
+            };
+            Grid.SetColumn(copyBtn, 1);
+            headRow.Children.Add(copyBtn);
+            stack.Children.Add(headRow);
+
+            var divider = Theme.Divider();
+            divider.Margin = new Thickness(0);
+            stack.Children.Add(divider);
+
+            var tb = new TextBlock
+            {
+                FontFamily = Theme.CodeFont,
+                FontSize = 12,
+                LineHeight = 17,
+                TextWrapping = TextWrapping.NoWrap,
+                Padding = new Thickness(10, 7, 10, 9)
+            };
+            Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+            RenderCodeWithSyntax(tb, code, lang);
+            var scroll = new ScrollViewer
+            {
+                Content = tb,
+                MaxHeight = 380,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
+            };
+            Theme.ForwardMouseWheelToParent(scroll, _scroll);
+            stack.Children.Add(scroll);
+            card.Child = stack;
+            card.ContextMenu = Theme.CopyMenu(() => codeCopy);
+            return card;
+        }
+
+        private static readonly Brush SyntaxKeyword = FrozenBrush(0x9D, 0x6B, 0xE8);
+        private static readonly Brush SyntaxString = FrozenBrush(0xC0, 0x6A, 0x2B);
+        private static readonly Brush SyntaxNumber = FrozenBrush(0x2E, 0x9E, 0x6B);
+
+        private static Brush FrozenBrush(byte r, byte g, byte b)
+        {
+            var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>Tô màu cú pháp nhẹ bằng regex (từ khóa/chuỗi/số/chú thích),
+        /// đủ phân biệt code với text thường, không cần thư viện ngoài.</summary>
+        private static void RenderCodeWithSyntax(TextBlock target, string code, string lang)
+        {
+            target.Inlines.Clear();
+            string l = (lang ?? "").ToLowerInvariant();
+            bool hashComment = l == "python" || l == "py" || l == "bash" || l == "sh" ||
+                               l == "powershell" || l == "ps1" || l == "yaml" || l == "yml" || l == "ruby";
+            string pattern =
+                "(?<comment>//[^\\n]*|/\\*[\\s\\S]*?\\*/" + (hashComment ? "|#[^\\n]*" : "") + ")" +
+                "|(?<string>\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`(?:\\\\.|[^`\\\\])*`)" +
+                "|(?<number>\\b\\d+(?:\\.\\d+)?\\b)" +
+                "|(?<keyword>\\b(?:public|private|protected|internal|static|void|class|interface|struct|enum|namespace|using|return|if|else|for|foreach|while|do|switch|case|break|continue|new|var|let|const|function|async|await|try|catch|finally|throw|throws|extends|implements|abstract|virtual|override|sealed|readonly|event|delegate|get|set|this|base|super|null|true|false|def|import|from|export|default|in|of|typeof|instanceof|int|string|bool|double|float|long|short|byte|char|object|decimal|uint|ulong|void|yield|lock|unsafe|extern|operator|params|ref|out|is|as|typeof|sizeof|checked|unchecked|goto|sizeof|stackalloc|fixed|implicit|explicit|volatile|transient|synchronized|native|final|package|func|go|defer|chan|map|range|select|fn|mut|impl|trait|pub|match|where|when|then|end|begin|module|require|include|echo|print|printf|scanf|sizeof|typedef|union|signed|unsigned|register|auto|inline|restrict|_Bool|_Complex)\\b)";
+            var regex = new System.Text.RegularExpressions.Regex(pattern);
+            int pos = 0;
+            foreach (System.Text.RegularExpressions.Match m in regex.Matches(code))
+            {
+                if (m.Index > pos)
+                    target.Inlines.Add(new Run(code.Substring(pos, m.Index - pos)));
+                var run = new Run(m.Value);
+                if (m.Groups["comment"].Success)
+                {
+                    run.Foreground = Theme.MutedBrush;
+                    run.FontStyle = FontStyles.Italic;
+                }
+                else if (m.Groups["string"].Success) run.Foreground = SyntaxString;
+                else if (m.Groups["number"].Success) run.Foreground = SyntaxNumber;
+                else if (m.Groups["keyword"].Success)
+                {
+                    run.Foreground = SyntaxKeyword;
+                    run.FontWeight = FontWeights.SemiBold;
+                }
+                target.Inlines.Add(run);
+                pos = m.Index + m.Length;
+            }
+            if (pos < code.Length)
+                target.Inlines.Add(new Run(code.Substring(pos)));
         }
 
         private static bool IsMarkdownHeading(string line, out string headingText)
@@ -941,7 +1391,13 @@ namespace VibeLor.VS2022
             var run = new Run(text);
             if (heading) { run.FontWeight = FontWeights.SemiBold; run.FontSize = 13.5; }
             if (bold) run.FontWeight = FontWeights.SemiBold;
-            if (code) { run.FontFamily = Theme.CodeFont; run.FontSize = 12; run.Background = Theme.AccentSoftBg; }
+            if (code)
+            {
+                run.FontFamily = Theme.CodeFont;
+                run.FontSize = 12;
+                run.Background = Theme.CodeBrush;
+                run.Foreground = Theme.Accent;
+            }
             return run;
         }
 
@@ -1086,10 +1542,8 @@ namespace VibeLor.VS2022
                     {
                         string contentText = m.Content;
                         var panel = new StackPanel();
-                        panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.Accent));
-                        var tb = Theme.Text("");
-                        RenderMarkdown(tb, contentText);
-                        panel.Children.Add(tb);
+                        panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Trả lời"));
+                        RenderMarkdownBlocks(panel, contentText);
                         var card = Theme.Card();
                         card.ContextMenu = Theme.CopyMenu(() => contentText);
                         card.Child = panel;
@@ -1114,10 +1568,17 @@ namespace VibeLor.VS2022
         private void UpdateTokenLabel()
         {
             var u = _agent.TotalUsage;
-            _tokenLabel.Text = u.TotalTokens > 0
-                ? "Token: " + u.TotalTokens.ToString("N0") + " (vào " + u.PromptTokens.ToString("N0")
-                    + " · ra " + u.CompletionTokens.ToString("N0") + ")"
-                : "";
+            if (u.TotalTokens <= 0) { _tokenLabel.Text = ""; _tokenLabel.ToolTip = null; return; }
+            string text = "Token " + u.TotalTokens.ToString("N0");
+            if (_settings.ContextWindow > 0)
+            {
+                double pct = 100.0 * u.TotalTokens / _settings.ContextWindow;
+                text += " · ~" + pct.ToString("0") + "% context";
+            }
+            _tokenLabel.Text = text;
+            _tokenLabel.ToolTip = "Vào " + u.PromptTokens.ToString("N0") +
+                " · ra " + u.CompletionTokens.ToString("N0") +
+                " · context window " + _settings.ContextWindow.ToString("N0") + " token";
         }
 
         private void ScrollToEndIfPinned()

@@ -12,7 +12,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.15")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.16")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -80,6 +80,7 @@ namespace VibeLor.VS2022
                 AddCommand(commandService, CommandIds.OpenSettings, (s, e) => { ShowToolWindow(); if (Chat != null) Chat.OpenSettings(); });
                 AddCommand(commandService, CommandIds.NewChat, (s, e) => { ShowToolWindow(); if (Chat != null) Chat.NewChat(); });
                 AddCommand(commandService, CommandIds.ExplainSelection, (s, e) => SelectionPrompt("Giải thích đoạn code đang chọn, ngắn gọn, nêu vai trò và điểm cần chú ý."));
+                AddCommand(commandService, CommandIds.CommentSelection, (s, e) => SelectionPrompt("Viết chú thích (comment/doc comment) cho đoạn code đang chọn bằng tiếng Việt: giải thích ý định/lý do và điểm cần lưu ý, không lặp lại code, không đổi logic. Áp dụng trực tiếp vào file rồi build kiểm chứng."));
                 AddCommand(commandService, CommandIds.FixSelection, (s, e) => SelectionPrompt("Tìm và sửa lỗi trong đoạn code đang chọn. Đọc ngữ cảnh file trước, sửa tối thiểu, build lại kiểm chứng."));
                 AddCommand(commandService, CommandIds.RefactorSelection, (s, e) => SelectionPrompt("Refactor đoạn code đang chọn cho sạch, giữ nguyên hành vi, build/test kiểm chứng."));
                 AddCommand(commandService, CommandIds.AddTestsSelection, (s, e) => SelectionPrompt("Viết unit test cho đoạn code đang chọn theo framework sẵn có của solution, chạy test kiểm chứng."));

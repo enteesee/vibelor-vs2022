@@ -16,19 +16,26 @@ Kiểu Cline / Continue / Copilot, nhưng tối ưu cho **model yếu + ít toke
 |---|---|
 | ![Cài đặt VibeLor](docs/images/settings-dark.png) | ![Duyệt diff VibeLor](docs/images/approval-diff-dark.png) |
 
-Giao diện gồm: header logo + tên model/gateway (tự cắt `…` kèm tooltip đầy đủ khi cửa sổ hẹp) và hàng nút `WrapPanel` (Lịch sử / Checkpoint / Undo / Chat mới / Cài đặt); toolbar `WrapPanel` chọn chế độ + mức duyệt + đếm token; thẻ tin nhắn có nhãn vai trò (Bạn / VibeLor) và menu chuột phải **Sao chép**; thẻ tool/diff có thanh màu, thống kê `+thêm −bớt` và mục **Xem diff / Chi tiết** gập/mở (không khóa cuộn chuột của khung chat); ô nhập bo góc có placeholder, nút Gửi tự tắt khi rỗng và gợi ý phím tắt; dòng trạng thái có chấm màu (xanh = xong, xanh dương = đang làm, vàng = đã dừng, đỏ = lỗi). Tự cuộn thông minh chỉ bám cuối khi bạn đang ở cuối chat (cuộn lên đọc tin cũ sẽ không bị kéo giật xuống). Toàn bộ nền/chữ/viền — kể cả thẻ, ComboBox, Expander và con trỏ nhập — lấy từ `EnvironmentColors` của Visual Studio nên đổi theme sáng/tối/blue là UI đổi theo ngay.
+| AI hỏi chọn phương án (bấm chọn) | |
+|---|---|
+| ![Hộp chọn phương án VibeLor](docs/images/choice-dark.png) | |
+
+Giao diện (làm lại ở 1.2.16 theo góp ý Gemini Neon): header gọn logo gradient + gateway + nút Cài đặt, hàng nút nhỏ Chat mới / Lịch sử / Undo / Checkpoint; **composer ghim đáy kiểu Cline** — ô nhập trên, hàng dưới là **dropdown chọn model từ list gateway** + chế độ Agent/Chat/Plan + mức duyệt + nút **Gửi ↑**; thẻ tin nhắn full-width nền nổi nhẹ theo theme VS (palette suy từ màu nền tool window thật, đổi theme sáng/tối/blue là UI đổi theo), avatar vai trò Bạn/VibeLor; **code hiển thị dạng code block thật** (thẻ nền code, header ngôn ngữ + nút Sao chép, cuộn ngang riêng, tô màu từ khóa/chuỗi/số/chú thích), `code` nội dòng font mono nền code; thẻ tool/diff 1 dòng tóm tắt + thống kê `+thêm −bớt`, bấm **Xem diff / Chi tiết** mới bung; hộp duyệt thay đổi và hộp chọn phương án bấm chọn rõ ràng (phím 1–6, badge Khuyến nghị, tick *tự duyệt loại này từ nay*); dòng trạng thái chấm màu + token/% context; tự cuộn thông minh kèm nút nổi **↓ Xuống cuối** khi đang đọc lại phía trên.
 
 ## Chức năng
 
 ### Chat & Agent
 - **3 chế độ**: `Agent` (tự làm A-Z bằng tool), `Chat` (hỏi đáp/giải thích), `Plan` (chỉ lập kế hoạch, không sửa file).
 - **Streaming** trả lời realtime, hiện trạng thái suy luận/bước đang làm, nút **Dừng** hủy giữa chừng.
-- **Đếm token** vào/ra của phiên ngay trên toolbar.
+- **Đếm token** vào/ra + ~% context window ở dòng trạng thái.
+- **Chọn model ngay trong chat**: dropdown ở composer xổ list model gateway trả về (tự tải lần đầu, cache local cho lần sau), bấm chọn là áp dụng lượt sau — không phải vào Cài đặt gõ tay. Trong Cài đặt, ô Model có nút **Chọn ▾** xổ list kèm ô tìm kiếm, tự tải khi mở/đổi Base URL/key, ẩn model embedding/whisper/tts (tick *Hiện tất cả* để xem hết), gateway chặn `/models` vẫn gõ tay được.
+- **Lệnh tắt** trong ô chat: `/fix`, `/test`, `/review`, `/explain`, `/comment` (+ mô tả phía sau).
+- **Chuột phải đoạn code đang chọn** chỉ hiện 1 dòng **VibeLor**, hover xổ submenu: Giải thích / **Viết chú thích** / Sửa lỗi / Refactor / Viết test / Gợi ý code tại con trỏ, kèm Mở VibeLor / Cài đặt API / Chat mới. Menu **Tools** cũng gom 1 dòng **VibeLor** xổ submenu tương tự.
 - **Lịch sử chat**: lưu local trên máy, mở lại phiên cũ (nhấp đúp), chat mới không mất phiên cũ.
 - **@file / @folder**: gõ `@duong/dan/file.cs` để đính kèm nội dung file, `@thu-muc` để nạp cây thư mục + file text bên trong.
 - Tự nhận **file đang mở + đoạn code đang chọn + tên solution** làm ngữ cảnh.
 - Tự cắt lịch sử theo context window để không tràn token; chạm giới hạn bước/token thì báo rõ, nhắn "tiếp tục" để làm tiếp.
-- Markdown nhẹ khi hiển thị: khối code, **đậm**, `code` nội dòng, tiêu đề.
+- Markdown khi hiển thị: đoạn văn/tiêu đề/danh sách rõ ràng, **code block thật** (header ngôn ngữ, nút Sao chép, tô màu cú pháp, cuộn ngang riêng), **đậm**, `code` nội dòng font mono.
 - Chip gợi ý prompt ở thẻ chào: bấm là điền sẵn vào ô nhập.
 
 ### Agent tự làm việc bằng tool
@@ -71,14 +78,14 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 - **API key mã hóa DPAPI** theo tài khoản Windows, không ghi log, không nằm trong repo. Cài đặt có tùy chọn hiện/ẩn key khi nhập.
 - Cài đặt, lịch sử chat, skill nằm ở `%AppData%\VibeLor\VS2022` trên máy của bạn.
 - Proxy: hệ thống / thủ công / tắt. Header phụ JSON tùy chọn (không ghi đè Authorization).
-- **Kiểm tra kết nối** + **Tải model** ngay trong Cài đặt; gateway chặn `GET /models` vẫn ping chat để xác nhận dùng được.
+- **Kiểm tra kết nối** + **Tải model** ngay trong Cài đặt (list hiện để bấm chọn, có tìm kiếm + cache); gateway chặn `GET /models` vẫn ping chat để xác nhận dùng được và vẫn gõ tay tên model được.
 
 ## Cài đặt nhanh (bản release)
 
 1. Vào **GitHub Releases** của repo này, tải `VibeLor.VS2022-x64.zip`, giải nén.
 2. Đóng Visual Studio 2022, double-click `VibeLor.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
 3. Mở lại VS2022: tab **VibeLor tự hiện mặc định** (dock cùng Solution Explorer, hiện sau khi VS khởi động xong để không làm lag lúc mở), không cần tìm menu; không cần thì đóng tab, tắt tự hiện trong **Cài đặt**. Mở lại: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+Shift+I`).
-4. Bấm **Cài đặt**, nhập Base URL + API key + model (ví dụ `qwen3.8-flash`), **Kiểm tra kết nối**, **Lưu**.
+4. Bấm **Cài đặt**, nhập Base URL + API key, bấm **Chọn ▾** ở ô Model để xổ list model gateway rồi bấm chọn (hoặc gõ tay), **Kiểm tra kết nối**, **Lưu**.
 5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"*.
 
 > Bản release chính thức được build bằng GitHub Actions trên Windows (MSBuild + VSCT) nên menu Tools/chuột phải đầy đủ.
@@ -102,7 +109,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 |---|---|---|
 | Base URL | (trống) | Endpoint OpenAI-compatible, ví dụ `https://gateway-noi-bo/v1` |
 | API key | (trống) | Lưu mã hóa DPAPI, không ghi log |
-| Model | `qwen3.8-flash` | Tên model gateway cung cấp; bấm **Tải model** để xem danh sách |
+| Model | `qwen3.8-flash` | Chọn từ list gateway (nút **Chọn ▾** trong Cài đặt hoặc dropdown ở composer chat, có tìm kiếm + cache) hoặc gõ tay |
 | Reasoning effort | `medium` | `low` / `medium` / `high` / không gửi (nếu gateway không hỗ trợ) |
 | Max output tokens | 16384 | Trần token trả lời mỗi lượt |
 | Context window | 250000 | Dùng để cắt lịch sử, tránh tràn context |
@@ -119,7 +126,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 - **"VibeLorPackage did not load correctly"**: bản cũ (≤1.2.3) biên dịch với SDK 17.14 nên đòi `Microsoft.VisualStudio.Threading` 17.14.0.0 — VS2022 bản thấp hơn không có, package không load được (build cũng báo thiếu Threading 17.14). Từ 1.2.4 SDK pin baseline 17.0, chạy mọi VS2022 17.x, không cần tự cài thêm NuGet Threading. Gỡ bản cũ trong **Extensions > Manage Extensions** rồi cài bản mới; còn lỗi thì xem `%AppData%\VibeLor\VS2022\package-load.log` và `ActivityLog.xml` (mở VS bằng `devenv /log`).
 - **Build lỗi `GetDeploymentPathFromVsixManifest` / `neutral is an invalid culture identifier`** (gặp trên VS2022 17.9.5 khi tự build từ code): bản ≤1.2.10 ghi `Language="neutral"` trong `source.extension.vsixmanifest`, không phải culture hợp lệ. Từ **1.2.11** đổi thành `Language="en-US"` và CI chặn tái phát. Nếu đang kẹt ở code cũ, sửa tay đúng một chỗ đó trong manifest rồi Clean/Rebuild.
 - **VSIX thiếu `Newtonsoft.Json.dll`** (CI báo "VSIX thiếu 'Newtonsoft.Json.dll'"): bản ≤1.2.4 dựa vào metadata `ForceIncludeInVSIX` mà `Microsoft.VsSDK.targets` bản cũ (BuildTools 17.1) không đọc, nên DLL bị `SuppressFromVsix` loại khỏi VSIX. Từ 1.2.5 csproj tự chèn DLL vào VSIX sau `GetVsixSourceItems`, không phụ thuộc phiên bản targets. Máy đã build bản thiếu DLL phải **Clean/Rebuild** (hoặc xóa `src\VibeLor.VS2022\bin\Release`) trước khi build lại — build tăng dần có thể giữ VSIX cũ.
-- **Cài xong không thấy tool đâu cả** (không có View > Other Windows > VibeLor, Tools > VibeLor, chuột phải editor, `Ctrl+Alt+Shift+I` cũng không ăn): bản ≤1.2.5 thiếu `VSPackage.resx` nên bảng lệnh `Menus.ctmenu` không vào đúng `VSPackage.resources`, đồng thời mã menu Tools/editor ghi sai số nên shell lặng lẽ bỏ qua. 1.2.6 sửa hai lỗi đó nhưng vẫn còn GUID menu chính `guidSHLMainMenu` ghi sai (GUID bịa) nên cài 1.2.6/1.2.7 vẫn không thấy menu; từ **1.2.8** GUID đúng chuẩn `vsshlids.h`. Lưu ý: CI guard của 1.2.7–1.2.11 tự giết chính nó (match chữ trong comment + regex version không qua được dấu ngoặc trong mô tả) nên các bản đó không ra release — release mới nhất kẹt ở 1.2.6 bản lỗi. Từ **1.2.12** guard đã sửa nhưng 1.2.12–1.2.14 lại chết build extension vì `ChatControl.cs` dùng `SessionInfo` trần (class lồng trong `Storage`, phải ghi `Storage.SessionInfo`) nên vẫn không ra release; từ **1.2.15** đã sửa và CI chặn tái phát, chỉ cài từ 1.2.15 trở lên. Gỡ bản cũ trong **Extensions > Manage Extensions**, cài bản mới; tự build từ code thì **Clean/Rebuild** trước (build tăng dần có thể giữ DLL/VSIX cũ).
+- **Cài xong không thấy tool đâu cả** (không có View > Other Windows > VibeLor, Tools > VibeLor, chuột phải editor, `Ctrl+Alt+Shift+I` cũng không ăn): bản ≤1.2.5 thiếu `VSPackage.resx` nên bảng lệnh `Menus.ctmenu` không vào đúng `VSPackage.resources`, đồng thời mã menu Tools/editor ghi sai số nên shell lặng lẽ bỏ qua. 1.2.6 sửa hai lỗi đó nhưng vẫn còn GUID menu chính `guidSHLMainMenu` ghi sai (GUID bịa) nên cài 1.2.6/1.2.7 vẫn không thấy menu; từ **1.2.8** GUID đúng chuẩn `vsshlids.h`. Lưu ý: CI guard của 1.2.7–1.2.11 tự giết chính nó (match chữ trong comment + regex version không qua được dấu ngoặc trong mô tả) nên các bản đó không ra release — release mới nhất kẹt ở 1.2.6 bản lỗi. Từ **1.2.12** guard đã sửa nhưng 1.2.12–1.2.14 lại chết build extension vì `ChatControl.cs` dùng `SessionInfo` trần (class lồng trong `Storage`, phải ghi `Storage.SessionInfo`) nên vẫn không ra release; từ **1.2.15** đã sửa và CI chặn tái phát, chỉ cài từ 1.2.16 trở lên. Gỡ bản cũ trong **Extensions > Manage Extensions**, cài bản mới; tự build từ code thì **Clean/Rebuild** trước (build tăng dần có thể giữ DLL/VSIX cũ).
 - **"Exception has been thrown by the target of an invocation" khi mở VibeLor** (cả 3 mục Tools đều lỗi): gốc là template XAML trong `Theme.cs` dùng `x:Name` mà thiếu khai báo `xmlns:x` — `Theme` chết ngay lần chạm đầu tiên với `XamlParseException: 'x' is an undeclared prefix` (log thật trên VS2022 17.9.5, 30/12/2026). Từ **1.2.13** đã khai báo đủ `xmlns:x` cho cả 6 template và CI chặn tái phát; chỉ cài từ 1.2.15 trở lên (1.2.13 mở được nhưng làm VS lag lúc khởi động, 1.2.14 không ra release vì lỗi build `SessionInfo`, xem mục trên/dưới). Lỗi khác nếu còn: từ 1.2.12 lỗi dựng giao diện/lệnh được bắt tại chỗ, hiện nguyên nhân thật ngay trong tab/hộp thoại và ghi đầy đủ inner exception vào `%AppData%\VibeLor\VS2022\package-load.log` — gửi file log đó để sửa đúng gốc.
 - **Mở Visual Studio rất lag / xoay Not Responding sau khi cài** (bản 1.2.13, user báo 30/12/2026): package autoload rồi ép hiện tool window + lấy DTE đồng bộ ngay trong lúc VS đang nạp solution, tranh UI thread. Từ **1.2.14** (ra release ở 1.2.15) tab VibeLor hoãn hiện tới khi VS rảnh (sau khởi động xong) và DTE chỉ lấy lười khi agent cần; CI chặn tái phát. Muốn VS mở nhanh nhất thì bỏ tick *Hiện VibeLor mặc định* trong Cài đặt, mở tay bằng `Ctrl+Alt+Shift+I` khi cần.
 - **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.

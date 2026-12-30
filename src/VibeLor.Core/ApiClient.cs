@@ -20,6 +20,7 @@ namespace VibeLor.Core
         public List<ToolCall> ToolCalls;
         public UsageInfo Usage;
         public string FinishReason;
+        public string Notice; // thông báo vận hành (retry/timeout) để UI hiện rõ, không vào lịch sử
     }
 
     public class ApiPreset
@@ -241,6 +242,23 @@ namespace VibeLor.Core
         private static bool IsRedirect(int status) { return status >= 300 && status < 400; }
         private static bool IsCandidateRetry(int status) { return status == 403 || status == 404; }
 
+        public static bool IsTransient(Exception ex)
+        {
+            if (ex is TimeoutException) return true;
+            string m = ex.Message ?? "";
+            return m.StartsWith("HTTP 429") || m.StartsWith("HTTP 500") || m.StartsWith("HTTP 502") ||
+                   m.StartsWith("HTTP 503") || m.StartsWith("HTTP 504") ||
+                   m.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   m.IndexOf("connection", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   m.IndexOf("kết nối", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static string ShortReason(string m)
+        {
+            if (string.IsNullOrEmpty(m)) return "không rõ";
+            return m.Length > 120 ? m.Substring(0, 120) + "…" : m;
+        }
+
         private string RedirectError(HttpResponseMessage resp)
         {
             string loc = resp.Headers.Location != null ? resp.Headers.Location.ToString() : "";
@@ -248,6 +266,70 @@ namespace VibeLor.Core
                    (loc.Length > 0 ? " tới " + ScrubSecrets(loc) : "") +
                    ". VibeLor không follow redirect (tránh trang đăng nhập SSO/proxy nuốt request). " +
                    "Kiểm tra Base URL đã đúng endpoint API chưa (thường kết thúc /v1 hoặc /compatible-mode/v1), proxy và mạng nội bộ.";
+        }
+
+        /// <summary>Trích danh sách model id từ JSON /models của nhiều gateway:
+        /// chuẩn OpenAI {data:[{id}]}, một số gateway trả {models:[...]} hoặc phần tử
+        /// là chuỗi trần / {name} / {model}. Trim, bỏ rỗng, khử trùng (không phân biệt
+        /// hoa thường), giữ nguyên thứ tự gateway trả về.</summary>
+        public static List<string> ParseModelIds(JObject json)
+        {
+            var list = new List<string>();
+            if (json == null) return list;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var key in new[] { "data", "models" })
+            {
+                var arr = json[key] as JArray;
+                if (arr == null) continue;
+                foreach (var item in arr)
+                {
+                    string id = null;
+                    if (item.Type == JTokenType.String) id = (string)item;
+                    else if (item.Type == JTokenType.Object)
+                        id = (string)item["id"] ?? (string)item["name"] ?? (string)item["model"];
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    id = id.Trim();
+                    if (seen.Add(id)) list.Add(id);
+                }
+            }
+            return list;
+        }
+
+        /// <summary>Lọc model theo từ khóa tìm kiếm trong hộp chọn model
+        /// (chứa, không phân biệt hoa thường; rỗng = trả toàn bộ).</summary>
+        public static List<string> FilterModels(List<string> models, string query)
+        {
+            var result = new List<string>();
+            if (models == null) return result;
+            string q = (query ?? "").Trim();
+            foreach (var m in models)
+                if (q.Length == 0 || m.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                    result.Add(m);
+            return result;
+        }
+
+        private static readonly string[] NonChatMarkers =
+        {
+            "embedding", "whisper", "tts", "dall-e", "moderation", "rerank",
+            "text-to-speech", "speech-to-text", "image-generation"
+        };
+
+        /// <summary>Ẩn model không dùng cho chat (embedding/whisper/tts/ảnh...)
+        /// khỏi list chọn mặc định — gateway lớn trả hàng trăm model gây nhiễu.
+        /// Model đang chọn luôn được giữ dù trùng marker.</summary>
+        public static List<string> FilterChatModels(List<string> models, string keepModel)
+        {
+            var result = new List<string>();
+            if (models == null) return result;
+            foreach (var m in models)
+            {
+                bool nonChat = false;
+                foreach (var marker in NonChatMarkers)
+                    if (m.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0) { nonChat = true; break; }
+                if (!nonChat || string.Equals(m, keepModel, StringComparison.OrdinalIgnoreCase))
+                    result.Add(m);
+            }
+            return result;
         }
 
         public async Task<List<string>> ListModelsAsync(CancellationToken ct)
@@ -282,10 +364,7 @@ namespace VibeLor.Core
                             catch { throw new Exception("HTTP 200 nhưng /models không trả JSON (gateway/SSO trả HTML?). Nội dung: " + ScrubSecrets(TruncateBody(body))); }
                             if (json["error"] != null) throw new Exception(HttpError(status, ScrubSecrets(body)));
                             RememberResolved(baseUrl);
-                            var list = new List<string>();
-                            var data = json["data"] as JArray;
-                            if (data != null) foreach (var m in data) { var id = (string)m["id"]; if (id != null) list.Add(id); }
-                            return list;
+                            return ParseModelIds(json);
                         }
                     }
                 }
@@ -332,16 +411,43 @@ namespace VibeLor.Core
 
             var payload = BuildPayload(messages, tools, maxTokens, true);
             Exception last = null;
+            bool emitted = false;
+            Action<StreamChunk> tracked = chunk =>
+            {
+                if (!string.IsNullOrEmpty(chunk.Text) || !string.IsNullOrEmpty(chunk.Reasoning) ||
+                    (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0)) emitted = true;
+                onChunk(chunk);
+            };
             using (var client = CreateClient())
             {
                 foreach (var baseUrl in candidates)
                 {
-                    var attempt = (JObject)payload.DeepClone();
-                    string error = await StreamChatAttemptAsync(client, baseUrl, attempt, onChunk, ct).ConfigureAwait(false);
-                    if (error == null) { RememberResolved(baseUrl); return; }
-                    last = new Exception(error);
-                    // StreamChatAttemptAsync chỉ trả lỗi candidate-retry khi còn đáng thử tiếp;
-                    // lỗi khác nó tự throw. Tới đây nghĩa là 403/404 -> candidate kế.
+                    for (int retry = 0; ; retry++)
+                    {
+                        var attempt = (JObject)payload.DeepClone();
+                        string error;
+                        try { error = await StreamChatAttemptAsync(client, baseUrl, attempt, tracked, ct).ConfigureAwait(false); }
+                        catch (Exception ex)
+                        {
+                            // Lỗi tạm thời (429/5xx/mạng/timeout chờ header) và CHƯA nhận chữ nào:
+                            // tự thử lại 1 lần sau 2 giây, báo rõ trên UI. Đã có nội dung dở thì
+                            // KHÔNG thử lại (tránh nhân đôi), lỗi mang theo hướng dẫn nhắn tiếp tục.
+                            if (retry == 0 && !emitted && IsTransient(ex) && !ct.IsCancellationRequested)
+                            {
+                                onChunk(new StreamChunk { Notice = "Gateway lỗi tạm thời (" + ShortReason(ex.Message) +
+                                    "). Đang tự thử lại sau 2 giây…" });
+                                await Task.Delay(2000, ct).ConfigureAwait(false);
+                                continue;
+                            }
+                            if (emitted && !(ex is OperationCanceledException))
+                                throw new Exception(ex.Message +
+                                    " Nội dung đã nhận ở trên được giữ nguyên — nhắn \"tiếp tục\" để model làm tiếp từ đó.", ex);
+                            throw;
+                        }
+                        if (error == null) { RememberResolved(baseUrl); return; }
+                        last = new Exception(error);
+                        break; // 403/404 -> candidate kế
+                    }
                 }
             }
             throw new Exception((last != null ? last.Message : "Không gọi được chat/completions.") +
@@ -361,11 +467,20 @@ namespace VibeLor.Core
                     req.Content = new StringContent(payload.ToString(Formatting.None), Encoding.UTF8, "application/json");
                     using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
                     {
-                        cts.CancelAfter(TimeSpan.FromSeconds(600));
+                        int firstByte = Math.Max(15, _s.FirstByteTimeoutSeconds);
+                        cts.CancelAfter(TimeSpan.FromSeconds(firstByte));
                         HttpResponseMessage resp;
                         try { resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).ConfigureAwait(false); }
-                        catch (OperationCanceledException) { throw; }
+                        catch (OperationCanceledException)
+                        {
+                            if (ct.IsCancellationRequested) throw; // user bấm Dừng
+                            throw new TimeoutException("Model không phản hồi sau " + firstByte +
+                                " giây chờ (gateway/model quá tải hoặc treo). Chưa nhận được nội dung nào; " +
+                                "thử lại, đổi model nhẹ hơn, hoặc tăng \"Timeout chờ phản hồi\" trong Cài đặt.");
+                        }
                         catch (Exception ex) { throw new Exception(ScrubSecrets(ex.Message)); }
+                        // Đã có header: bỏ timeout chờ, chuyển sang timeout im lặng giữa stream
+                        cts.CancelAfter(Timeout.InfiniteTimeSpan);
                         using (resp)
                         {
                             int status = (int)resp.StatusCode;
@@ -395,7 +510,7 @@ namespace VibeLor.Core
                                 if (IsCandidateRetry(status)) return error;
                                 throw new Exception(error);
                             }
-                            await ReadStreamAsync(resp, onChunk, cts.Token).ConfigureAwait(false);
+                            await ReadStreamAsync(resp, onChunk, ct).ConfigureAwait(false);
                             return null;
                         }
                     }
@@ -453,9 +568,26 @@ namespace VibeLor.Core
             var ms = new MemoryStream();
             var buf = new byte[8192];
             int n;
-            while ((n = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+            while ((n = await ReadIdleAsync(stream, buf, ct).ConfigureAwait(false)) > 0)
                 ms.Write(buf, 0, n);
             return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
+        /// Đọc 1 khối với timeout im lặng: stream đứng hình quá lâu thì báo rõ thay vì treo.
+        private async Task<int> ReadIdleAsync(Stream stream, byte[] buf, CancellationToken ct)
+        {
+            int idle = Math.Max(15, _s.StreamIdleTimeoutSeconds);
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                cts.CancelAfter(TimeSpan.FromSeconds(idle));
+                try { return await stream.ReadAsync(buf, 0, buf.Length, cts.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException)
+                {
+                    if (ct.IsCancellationRequested) throw;
+                    throw new TimeoutException("Stream từ model im lặng quá " + idle +
+                        " giây (gateway treo giữa chừng). Tăng \"Timeout im lặng stream\" trong Cài đặt nếu model suy luận lâu không gửi chữ.");
+                }
+            }
         }
 
         private async Task ReadStreamAsync(HttpResponseMessage resp, Action<StreamChunk> onChunk, CancellationToken ct)
@@ -487,7 +619,7 @@ namespace VibeLor.Core
                 var decoder = Encoding.UTF8.GetDecoder();
                 int n;
                 bool done = false;
-                while (!done && (n = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                while (!done && (n = await ReadIdleAsync(stream, buf, ct).ConfigureAwait(false)) > 0)
                 {
                     var chars = new char[decoder.GetCharCount(buf, 0, n)];
                     int used = decoder.GetChars(buf, 0, n, chars, 0);
