@@ -115,6 +115,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 
 ### Xử lý sự cố thường gặp
 - **"VibeLorPackage did not load correctly"**: bản cũ (≤1.2.3) biên dịch với SDK 17.14 nên đòi `Microsoft.VisualStudio.Threading` 17.14.0.0 — VS2022 bản thấp hơn không có, package không load được (build cũng báo thiếu Threading 17.14). Từ 1.2.4 SDK pin baseline 17.0, chạy mọi VS2022 17.x, không cần tự cài thêm NuGet Threading. Gỡ bản cũ trong **Extensions > Manage Extensions** rồi cài bản mới; còn lỗi thì xem `%AppData%\VibeLor\VS2022\package-load.log` và `ActivityLog.xml` (mở VS bằng `devenv /log`).
+- **VSIX thiếu `Newtonsoft.Json.dll`** (CI báo "VSIX thiếu 'Newtonsoft.Json.dll'"): bản ≤1.2.4 dựa vào metadata `ForceIncludeInVSIX` mà `Microsoft.VsSDK.targets` bản cũ (BuildTools 17.1) không đọc, nên DLL bị `SuppressFromVsix` loại khỏi VSIX. Từ 1.2.5 csproj tự chèn DLL vào VSIX sau `GetVsixSourceItems`, không phụ thuộc phiên bản targets. Máy đã build bản thiếu DLL phải **Clean/Rebuild** (hoặc xóa `src\VibeLor.VS2022\bin\Release`) trước khi build lại — build tăng dần có thể giữ VSIX cũ.
 - **Không thấy menu Tools > VibeLor**: bản VSIX đóng ngoài Windows có thể thiếu menu — mở qua **View > Other Windows**, hoặc cài bản release build trên Windows.
 - **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.
 - **Model trả lời mà không gọi tool**: tắt **Native tool-calling** để dùng JSON fallback, hoặc đổi model hỗ trợ tools tốt hơn.

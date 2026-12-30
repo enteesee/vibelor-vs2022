@@ -130,19 +130,43 @@
          pin thẳng 17.1.4054 — bản thấp nhất còn tồn tại, build được trên VS 17.9.5. -->
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.1.4054" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
     <!-- Trực tiếp (SettingsWindow dùng Newtonsoft.Json.Linq), không phụ thuộc transitive
-         qua VibeLor.Core. ForceIncludeInVSIX=true là BẮT BUỘC: Microsoft.VsSDK.targets
-         mặc định SuppressFromVsix "Newtonsoft.Json.dll" (VS có sẵn bản của nó) nên DLL
-         bị loại khỏi VSIX dù copy-local; metadata này là cơ chế ghi đè chính thức
-         (CopyMetadataByLookup chép ForceIncludeInVSIX từ PackageReference sang
-         VSIXCopyLocalReferenceSourceItem). Thiếu nó CI chết ở bước kiểm chứng ruột
-         VSIX: "VSIX thiếu 'Newtonsoft.Json.dll'". -->
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3">
-      <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
-    </PackageReference>
+         qua VibeLor.Core. Đóng DLL vào VSIX do target IncludeNewtonsoftJsonInVSIX ở cuối
+         file đảm nhiệm — KHÔNG dùng metadata ForceIncludeInVSIX: cơ chế đó chỉ có ở
+         Microsoft.VsSDK.targets bản mới (17.14), BuildTools 17.1.4054 đang pin và
+         targets của VS2022 bản thấp không hề đọc metadata này nên DLL vẫn bị
+         SuppressFromVsix loại khỏi VSIX (CI v1.2.4 chết đúng lỗi này). -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <!-- Reference assemblies net48: máy CI/không có targeting pack vẫn biên dịch được;
          trên VS2022 có targeting pack thì gói này chỉ là dự phòng, không vào VSIX. -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets" Condition="'$(VSToolsPath)' != '' AND Exists('$(VSToolsPath)\VSSDK\Microsoft.VsSDK.targets')" />
+  <!-- Đóng Newtonsoft.Json.dll vào VSIX, chạy được trên mọi bản VsSDK.targets:
+       GetVsixSourceItems mặc định SuppressFromVsix "Newtonsoft.Json.dll" (VS có sẵn
+       bản của nó) nên reference copy-local bị CreateVsixSourceItemFromReferences lọc
+       mất; ForceIncludeInVSIX chỉ được targets mới (17.14) tôn trọng, bản 17.1 đang
+       pin không có cơ chế đó. Cách này chèn thẳng DLL đã resolve
+       (@(ReferenceCopyLocalPaths), đúng bản net45 của gói 13.0.3) thành VSIXSourceItem
+       ngay sau GetVsixSourceItems — bước lọc Suppress chỉ áp cho reference, không áp
+       cho VSIXSourceItem khai trực tiếp, và vì đã bỏ ForceIncludeInVSIX nên không bao
+       giờ có 2 bản trùng trong VSIX dù build bằng targets cũ hay mới.
+       Không tìm thấy DLL thì Error ngay lúc build, không sinh VSIX hỏng âm thầm.
+       Lưu ý build tăng dần: CreateVsixContainer xét Inputs/Outputs, sửa csproj không
+       nằm trong Inputs nên máy đã build bản thiếu DLL phải Clean/Rebuild (hoặc xóa
+       bin\Release) thì VSIX mới được đóng lại. -->
+  <Target Name="IncludeNewtonsoftJsonInVSIX" AfterTargets="GetVsixSourceItems">
+    <ItemGroup>
+      <_NewtonsoftJsonDll Include="@(ReferenceCopyLocalPaths)"
+          Condition="'%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)' == 'Newtonsoft.Json.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_NewtonsoftJsonDll)' == ''"
+        Text="Không tìm thấy Newtonsoft.Json.dll trong ReferenceCopyLocalPaths — VSIX sẽ thiếu DLL này. Kiểm tra PackageReference Newtonsoft.Json và chạy restore trước khi build." />
+    <ItemGroup>
+      <VSIXSourceItem Include="@(_NewtonsoftJsonDll->Distinct())">
+        <VSIXSubPath></VSIXSubPath>
+      </VSIXSourceItem>
+    </ItemGroup>
+    <Message Importance="high" Text="VSIX: đóng kèm @(_NewtonsoftJsonDll->Distinct())" />
+  </Target>
 </Project>
