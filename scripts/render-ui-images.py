@@ -161,12 +161,61 @@ def mention_chip(c, x, y, label):
     return w
 
 
-def composer(c, x, y, w, typed="", chips=(), running=False):
-    """Composer: một thẻ liền mạch — chip @file/lệnh (khi có) → ô nhập
-    → vạch ngăn → toolbar @ / + pill model/chế độ/duyệt + nút Gửi/Dừng tròn.
-    Cả hàng toolbar cao 32, nút tròn 32 căn thẳng hàng, icon vector trùng tâm
-    (1.2.18 sửa nút 34 bo 8 lệch hàng ở 1.2.17). Đang xử lý: cùng ô đổi Dừng."""
-    top = y + 12
+def queue_tray(c, x, y, w, items, paused=False, editing=-1):
+    """Khay hàng đợi ngay trên ô nhập: header + mỗi mục 1 dòng đầu,
+    mục đầu nhãn Tiếp nền nhấn, nút đẩy lên/sửa/xóa icon nhỏ."""
+    rows = len(items)
+    tray_h = 26 + rows * 26 + 6
+    c.rr(x, y, w, tray_h, 10, fill=c.t["input"], outline=c.t["border"])
+    if editing >= 0:
+        head = "Đang sửa mục #%d — Enter lưu · Esc hủy" % (editing + 1)
+        hc = c.t["muted"]
+    elif paused:
+        head = "Hàng đợi tạm dừng (%d) — đã bấm Dừng" % rows
+        hc = WARNING
+    else:
+        head = "Hàng đợi (%d)" % rows
+        hc = c.t["muted"]
+    c.text(x + 9, y + 5, head, 11, hc, semi=True)
+    if paused and editing < 0:
+        c.text(x + w - 128, y + 5, "▶ Tiếp tục", 11, ACCENT, semi=True, glyph=True)
+    if rows >= 2:
+        c.text(x + w - 52, y + 5, "Xóa hết", 11, c.t["muted"])
+    ry = y + 26
+    for i, label in enumerate(items):
+        if i == 0:
+            c.rr(x + 4, ry - 2, w - 8, 24, 7, fill=blend(ACCENT, c.t["card"], 0.16))
+        if i == editing:
+            c.rr(x + 4, ry - 2, w - 8, 24, 7, outline=ACCENT)
+        tag = "Sửa" if i == editing else "Tiếp" if i == 0 else str(i + 1)
+        c.text(x + 11, ry + 2, tag, 10,
+               ACCENT if i == 0 or i == editing else c.t["muted"], semi=True)
+        # cắt dòng đầu vừa khung, chừa chỗ nút icon
+        maxw = w - 150
+        shown = label
+        while shown and c.tw(shown, 12) > maxw:
+            shown = shown[:-1]
+        if shown != label:
+            shown = shown.rstrip() + "…"
+        c.text(x + 43, ry + 2, shown, 12)
+        bx = x + w - 82
+        if i > 0:
+            c.text(bx, ry + 1, "↑", 13, c.t["muted"], glyph=True)
+        c.text(bx + 26, ry + 1, "✎", 12, c.t["muted"], glyph=True)
+        c.text(bx + 52, ry + 1, "×", 14, c.t["muted"], glyph=True)
+        ry += 26
+    return tray_h + 8
+
+
+def composer(c, x, y, w, typed="", chips=(), running=False, queue=(),
+             paused=False, editing=-1, placeholder=None):
+    """Composer: khay hàng đợi (khi có) → chip @file/lệnh → ô nhập → vạch
+    ngăn → toolbar @ / + pill model/chế độ/duyệt GỌN (cao 28, hẹp) + nút
+    Gửi ô vuông bo góc kiểu logo 28 (không tròn xoe). Đang xử lý nút Gửi
+    vẫn hiện để gửi vào hàng đợi; Dừng nằm ở thanh trạng thái."""
+    top = y + 10
+    if queue:
+        top += queue_tray(c, x + 12, top, w - 24, queue, paused, editing)
     if chips:
         cx = x + 12
         for chip in chips:
@@ -176,51 +225,58 @@ def composer(c, x, y, w, typed="", chips=(), running=False):
     if typed:
         c.wrap(x + 14, text_y, typed, w - 28, 13)
     else:
-        c.text(x + 14, text_y, "Mô tả việc cần làm, hoặc hỏi VibeLor…",
+        c.text(x + 14, text_y,
+               placeholder or "Mô tả việc cần làm, hoặc hỏi VibeLor…",
                13, c.t["muted"])
-    div_y = text_y + 40
+    div_y = text_y + 38
     c.d.line([(x + 12) * S, div_y * S, (x + w - 12) * S, div_y * S],
              fill=blend(c.t["border"], c.t["card"], 0.55), width=S)
-    bar_y = div_y + 8
-    # nút nhanh @ và / (ghost, chữ mờ) — cao 32 thẳng hàng toolbar
+    bar_y = div_y + 7
     for i, glyph in enumerate(("@", "/")):
-        gx = x + 8 + i * 30
-        gw = c.tw(glyph, 14, semi=True)
-        c.text(gx + (28 - gw) / 2, bar_y + 6, glyph, 14, c.t["muted"], semi=True)
-    px = x + 70
-    px += combo(c, px, bar_y, "qwen3.8-flash", 132, h=32) + 6
-    px += combo(c, px, bar_y, "Agent", 70, h=32) + 6
-    combo(c, px, bar_y, "Ask", 84, h=32)
-    # nút Gửi/Dừng tròn 32, cùng ô: đang xử lý đổi ô vuông Dừng tại chỗ
-    sx = x + w - 12 - 32
-    cx, cy = sx + 16, bar_y + 16
-    if running:
-        c.d.ellipse([sx * S, bar_y * S, (sx + 32) * S, (bar_y + 32) * S],
-                    fill=c.t["input"], outline=DANGER, width=S)
-        c.rr(cx - 5, cy - 5, 10, 10, 2, fill=DANGER)
+        gx = x + 8 + i * 26
+        gw = c.tw(glyph, 13, semi=True)
+        c.text(gx + (24 - gw) / 2, bar_y + 5, glyph, 13, c.t["muted"], semi=True)
+    px = x + 62
+    px += combo(c, px, bar_y, "qwen3.8-flash", 104, h=28) + 4
+    px += combo(c, px, bar_y, "Agent", 60, h=28) + 4
+    combo(c, px, bar_y, "Ask", 74, h=28)
+    # nút Gửi/Lưu ô vuông bo góc 8 kiểu logo, 28x28 thẳng hàng pill gọn
+    sx = x + w - 12 - 28
+    cx, cy = sx + 14, bar_y + 14
+    fill = blend(ACCENT2, ACCENT, 0.45) if typed or editing >= 0 else blend(ACCENT, c.t["card"], 0.42)
+    c.rr(sx, bar_y, 28, 28, 8, fill=fill)
+    fg = WHITE if typed or editing >= 0 else blend(WHITE, fill, 0.7)
+    if editing >= 0:
+        c.d.line([((cx - 5) * S, (cy + 0.5) * S), ((cx - 1.5) * S, (cy + 4) * S),
+                  ((cx + 5.5) * S, (cy - 4.5) * S)], fill=fg, width=int(2 * S), joint="curve")
     else:
-        fill = blend(ACCENT2, ACCENT, 0.45) if typed else blend(ACCENT, c.t["card"], 0.42)
-        c.d.ellipse([sx * S, bar_y * S, (sx + 32) * S, (bar_y + 32) * S], fill=fill)
-        fg = WHITE if typed else blend(WHITE, fill, 0.7)
-        # mũi tên vector trùng tâm nút (không glyph chữ lệch metric font)
         c.d.line([(cx * S, (cy + 5.5) * S), (cx * S, (cy - 5.5) * S)],
                  fill=fg, width=int(1.9 * S))
         c.d.line([((cx - 5) * S, (cy - 0.5) * S), (cx * S, (cy - 5.5) * S),
                   ((cx + 5) * S, (cy - 0.5) * S)], fill=fg, width=int(1.9 * S), joint="curve")
-    return (bar_y + 32 + 8) - y
+    return (bar_y + 28 + 8) - y
 
 
-def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="Token 8.420 · ~3% context",
-               chips=()):
-    # chiều cao thẻ: chip (27) + chữ (34) + ngăn/toolbar (50) + đệm
-    card_h = 12 + (27 if chips else 0) + 40 + 8 + 32 + 8
+def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="<redacted>",
+               chips=(), queue=(), paused=False, editing=-1, running=False,
+               placeholder=None):
+    queue_h = (26 + len(queue) * 26 + 6 + 8) if queue else 0
+    card_h = 10 + queue_h + (27 if chips else 0) + 38 + 7 + 28 + 8
     card(c, 10, y, w - 20, card_h, radius=16)
-    composer(c, 10, y, w - 20, typed=typed, chips=chips)
+    composer(c, 10, y, w - 20, typed=typed, chips=chips, queue=queue,
+             paused=paused, editing=editing, placeholder=placeholder)
     sy = y + card_h + 8
     c.d.ellipse([14 * S, (sy + 4) * S, 22 * S, (sy + 12) * S], fill=dot)
     c.text(28, sy, status, 11.5, c.t["muted"])
+    rx = w - 14
     if token:
-        c.text(w - 14 - c.tw(token, 11), sy, token, 11, c.t["muted"])
+        rx -= c.tw(token, 11)
+        c.text(rx, sy, token, 11, c.t["muted"])
+        rx -= 12
+    if running:
+        # nút Dừng ở thanh trạng thái, tách khỏi nút Gửi
+        c.text(rx - c.tw("■ Dừng", 11.5, semi=True), sy, "■ Dừng", 11.5,
+               DANGER, semi=True, glyph=True)
 
 
 # ---------------- Chat tối: yêu cầu / trả lời+code / hành động ----------------
@@ -258,7 +314,9 @@ def chat_dark():
            w - 48, 12.5)
     card(c, 24, y + 62, w - 48, 92, fill=DARK["code"], radius=8)
     c.text(34, y + 68, "csharp", 10.5, c.t["muted"], mono=True)
-    c.text(w - 86, y + 68, "Sao chép", 10.5, ACCENT, semi=True)
+    # icon sao chép (hai tờ giấy chồng nhau) thay chữ
+    c.rr(w - 52, y + 66, 9, 9, 2, outline=c.t["muted"])
+    c.rr(w - 56, y + 70, 9, 9, 2, fill=DARK["code"], outline=c.t["muted"])
     code = ["btnExport.Click += (s, e) =>",
             "    ReportExporter.ExportToExcel(",
             "        gridReport, \"bao-cao.xlsx\");"]
@@ -273,10 +331,11 @@ def chat_dark():
                     "Xem diff", ("+6", "-2"))
     y = action_card(c, w, y, "Build", "build_solution", "Đang chạy…", ACCENT,
                     "MSBuild VS2022")
-    input_area(c, w, h - 158, status="Build…  •  42s  •  model đang phản hồi",
-               dot=ACCENT,
-               typed="Xong build thì rà lại @Forms/ReportForm.cs giúp tôi",
-               chips=("@Forms/ReportForm.cs",))
+    input_area(c, w, h - 232, status="Build…  •  42s  •  model đang phản hồi  •  hàng đợi 2",
+               dot=ACCENT, running=True,
+               queue=("Rà lại @Forms/ReportForm.cs sau khi build xong",
+                      "Viết test cho nút xuất Excel  (+2 dòng)"),
+               placeholder="AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…")
     c.save("chat-dark.png")
 
 
@@ -321,27 +380,41 @@ def chat_light():
 
 # ---------------- Demo riêng form nhập prompt (composer) ----------------
 def composer_demo():
-    w, h = 560, 545
+    w, h = 560, 875
     c = Canvas(w, h, DARK)
     logo(c, 16, 14)
-    c.text(54, 12, "Form nhập prompt — composer mới", 15, semi=True)
-    c.text(54, 34, "Một thẻ liền mạch · chip ngữ cảnh · toolbar trong thẻ · nút gửi tròn",
+    c.text(54, 12, "Form nhập prompt — composer + hàng đợi", 15, semi=True)
+    c.text(54, 34, "Khay queue trên ô nhập · nút Gửi bo góc logo · pill model/action gọn",
            11.5, c.t["muted"])
-    c.text(16, 66, "Chưa gõ gì (nút gửi mờ):", 12, c.t["muted"], semi=True)
-    card(c, 16, 88, w - 32, 102, radius=16)
-    composer(c, 16, 88, w - 32)
-    c.text(16, 206, "Đang gõ, có @file + lệnh tắt (chip hiện, nút gửi sáng):",
+    y = 62
+    c.text(16, y, "Chưa gõ gì (nút gửi mờ):", 12, c.t["muted"], semi=True)
+    card(c, 16, y + 22, w - 32, 91, radius=16)
+    composer(c, 16, y + 22, w - 32)
+    y += 129
+    c.text(16, y, "AI đang xử lý — tin gửi tiếp vào hàng đợi (sửa/xóa/đẩy lên đầu):",
            12, c.t["muted"], semi=True)
-    card(c, 16, 228, w - 32, 129, radius=16)
-    composer(c, 16, 228, w - 32,
-             typed="/fix lỗi null khi bấm xuất Excel ở @Forms/ReportForm.cs",
-             chips=("/fix", "@Forms/ReportForm.cs"))
-    c.text(16, 373, "Đang xử lý (cùng ô đổi nút Dừng, Cài đặt/Lịch sử vẫn mở được):",
+    card(c, 16, y + 22, w - 32, 209, radius=16)
+    composer(c, 16, y + 22, w - 32, running=True,
+             queue=("Rà lại @Forms/ReportForm.cs sau khi build xong",
+                    "Viết test cho nút xuất Excel  (+2 dòng)",
+                    "/review toàn bộ thay đổi vừa rồi"),
+             placeholder="AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…")
+    y += 247
+    c.text(16, y, "Đang sửa mục #2 (nội dung trong ô nhập, nút tick Lưu, Esc hủy):",
            12, c.t["muted"], semi=True)
-    card(c, 16, 395, w - 32, 102, radius=16)
-    composer(c, 16, 395, w - 32, running=True)
-    c.text(16, 512, "Enter gửi · Shift+Enter xuống dòng · @ đính kèm · / lệnh tắt",
-           11.5, c.t["muted"])
+    card(c, 16, y + 22, w - 32, 183, radius=16)
+    composer(c, 16, y + 22, w - 32, editing=1,
+             queue=("Rà lại @Forms/ReportForm.cs sau khi build xong",
+                    "Viết test cho nút xuất Excel"),
+             typed="Viết test cho nút xuất Excel, gồm trường hợp grid rỗng")
+    y += 221
+    c.text(16, y, "Đã bấm Dừng — hàng đợi tạm dừng, bấm Tiếp tục mới chạy:",
+           12, c.t["muted"], semi=True)
+    card(c, 16, y + 22, w - 32, 183, radius=16)
+    composer(c, 16, y + 22, w - 32, paused=True,
+             queue=("Rà lại @Forms/ReportForm.cs sau khi build xong",
+                    "Viết test cho nút xuất Excel"),
+             placeholder="Mô tả việc cần làm, hoặc hỏi VibeLor…")
     c.save("composer-demo.png")
 
 

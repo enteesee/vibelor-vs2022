@@ -512,6 +512,55 @@ class Program
                 liveSettings.BaseUrl == "https://gw-new/v1" && liveSettings.CachedModels.Count == 2);
             draftSettings.CachedModels.Add("them-sau");
             Check("settings-copyfrom-detached", liveSettings.CachedModels.Count == 2);
+
+            // Hàng đợi tin nhắn: FIFO, sửa/xóa/đẩy lên đầu, tạm dừng sau Dừng/lỗi
+            var queue = new PromptQueue();
+            var q1 = queue.Enqueue("  việc một  ");
+            var q2 = queue.Enqueue("việc hai\ndòng phụ");
+            var q3 = queue.Enqueue("việc ba");
+            Check("queue-enqueue-trim", queue.Count == 3 && q1.Text == "việc một");
+            Check("queue-enqueue-empty-null", queue.Enqueue("   ") == null && queue.Count == 3);
+            QueuedPrompt next;
+            Check("queue-fifo", queue.TryDequeueNext(out next) && next.Id == q1.Id && queue.Count == 2);
+            queue.Enqueue("việc bốn");
+            Check("queue-move-to-front", queue.MoveToFront(q3.Id) && queue.Items[0].Id == q3.Id &&
+                queue.Items[1].Id == q2.Id);
+            // Sửa giữ nguyên vị trí; đang sửa mục đầu thì giữ lại không tự chạy
+            Check("queue-edit-begin", queue.BeginEdit(q3.Id) == "việc ba" && queue.IsHeadHeldForEdit);
+            Check("queue-head-held-while-editing", !queue.TryDequeueNext(out next) && queue.Count == 3);
+            Check("queue-edit-commit-keeps-place", queue.CommitEdit("việc ba đã sửa") &&
+                queue.Items[0].Text == "việc ba đã sửa" && queue.EditingId == null);
+            // Sửa mục phía sau không chặn mục đầu
+            queue.BeginEdit(q2.Id);
+            Check("queue-edit-nonhead-not-blocking", queue.TryDequeueNext(out next) && next.Text == "việc ba đã sửa");
+            queue.CancelEdit();
+            Check("queue-edit-cancel", queue.EditingId == null && queue.Find(q2.Id).Text.Contains("việc hai"));
+            // Sửa thành rỗng = xóa mục
+            queue.BeginEdit(q2.Id);
+            Check("queue-edit-empty-removes", queue.CommitEdit("  ") && queue.Find(q2.Id) == null);
+            // Tạm dừng: không tự chạy tiếp, Tiếp tục mới chạy
+            queue.Pause("đã bấm Dừng");
+            Check("queue-paused-blocks", queue.IsPaused && !queue.TryDequeueNext(out next));
+            queue.Resume();
+            Check("queue-resume-runs", !queue.IsPaused && queue.TryDequeueNext(out next));
+            // Xóa mục đang sửa thoát trạng thái sửa; xóa hết thì hết tạm dừng
+            var qx = queue.Enqueue("sẽ xóa");
+            queue.BeginEdit(qx.Id);
+            queue.Pause("lỗi");
+            Check("queue-remove-editing", queue.Remove(qx.Id) && queue.EditingId == null &&
+                queue.Count == 0 && !queue.IsPaused);
+            // Giới hạn 10 mục
+            var full = new PromptQueue();
+            for (int i = 0; i < PromptQueue.MaxItems; i++) full.Enqueue("mục " + i);
+            Check("queue-full", full.IsFull && full.Enqueue("thừa") == null && full.Count == PromptQueue.MaxItems);
+            full.Clear();
+            Check("queue-clear", full.Count == 0 && !full.IsPaused && full.EditingId == null);
+            // Preview chỉ dòng đầu + đếm dòng còn lại
+            int extra;
+            string preview = PromptQueue.FirstLinePreview("\n  Dòng đầu tiên  \ndòng hai\n\ndòng ba", 90, out extra);
+            Check("queue-preview-first-line", preview == "Dòng đầu tiên" && extra == 2, preview);
+            string longPreview = PromptQueue.FirstLinePreview(new string('a', 200), 90, out extra);
+            Check("queue-preview-truncated", longPreview.Length == 90 && longPreview.EndsWith("…") && extra == 0);
         Console.WriteLine("TOTAL " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }

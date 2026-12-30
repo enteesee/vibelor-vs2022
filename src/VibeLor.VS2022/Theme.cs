@@ -321,17 +321,16 @@ namespace VibeLor.VS2022
             return b;
         }
 
-        // Nút tròn 32x32 cho Gửi/Dừng ở composer: template riêng bo góc 16 (tròn
-        // thật) thay vì dùng ButtonTemplate bo 8 — bản 1.2.17 nút 34x34 bo 8 trông
-        // vuông vức, cao hơn hàng pill 30px nên lệch hàng (user chê 30/12/2026).
-        // Icon vẽ bằng Path/Rectangle vector căn giữa tuyệt đối, không dùng glyph
-        // chữ ↑/■ vì metric font làm mũi tên lệch tâm dù đã đệm padding bù.
+        // Nút Gửi ở composer: ô vuông bo góc kiểu logo (logo 28x28 bo 8) thay vì
+        // tròn xoe (user chốt 30/12/2026) — cùng ngôn ngữ hình với logo V ở
+        // header, gọn hơn hàng pill chọn model/chế độ. Icon vẽ bằng Path vector
+        // căn giữa tuyệt đối, không dùng glyph chữ ↑ vì metric font lệch tâm.
         private static readonly ControlTemplate CircleButtonTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"16\" SnapsToDevicePixels=\"True\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <Grid>" +
-            "      <Border x:Name=\"hover\" CornerRadius=\"15\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "      <Border x:Name=\"hover\" CornerRadius=\"7\" Background=\"#808080\" Opacity=\"0\"/>" +
             "      <ContentPresenter HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"/>" +
             "    </Grid>" +
             "  </Border>" +
@@ -348,16 +347,17 @@ namespace VibeLor.VS2022
             "  </ControlTemplate.Triggers>" +
             "</ControlTemplate>");
 
-        /// <summary>Nút tròn 32x32 chứa icon vector (Gửi/Dừng). Hai nút dùng chung
-        /// một ô Grid ở composer nên khi đang xử lý đổi Gửi → Dừng không nhảy vị trí.</summary>
+        /// <summary>Nút ô vuông bo góc 28x28 kiểu logo chứa icon vector (Gửi/Lưu
+        /// khi sửa mục hàng đợi). Cùng cao 28 với hàng pill chọn model/chế độ
+        /// cho gọn diện tích, thẳng hàng tuyệt đối.</summary>
         public static Button CircleIconButton(UIElement icon, bool primary = false)
         {
             var b = new Button
             {
                 Content = icon,
                 Template = CircleButtonTemplate,
-                Width = 32,
-                Height = 32,
+                Width = 28,
+                Height = 28,
                 Padding = new Thickness(0),
                 Margin = new Thickness(0),
                 Cursor = Cursors.Hand,
@@ -412,6 +412,126 @@ namespace VibeLor.VS2022
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
+        }
+
+        /// <summary>Icon sao chép vector (hai tờ giấy chồng nhau) — thay chữ
+        /// "Sao chép" ở header code block cho gọn (user chốt 30/12/2026).</summary>
+        public static Canvas CopyIcon(Brush stroke = null)
+        {
+            var c = new Canvas { Width = 14, Height = 14 };
+            var back = new Rectangle
+            {
+                Width = 9, Height = 9, RadiusX = 2, RadiusY = 2,
+                Stroke = stroke ?? MutedBrush, StrokeThickness = 1.4,
+                Fill = Brushes.Transparent
+            };
+            Canvas.SetLeft(back, 4.5); Canvas.SetTop(back, 0.5);
+            var front = new Rectangle
+            {
+                Width = 9, Height = 9, RadiusX = 2, RadiusY = 2,
+                Stroke = stroke ?? MutedBrush, StrokeThickness = 1.4,
+                Fill = SurfaceBrush
+            };
+            Canvas.SetLeft(front, 0.5); Canvas.SetTop(front, 4.5);
+            c.Children.Add(back);
+            c.Children.Add(front);
+            return c;
+        }
+
+        /// <summary>Dấu tick vector (đã chép / lưu bản sửa mục hàng đợi).</summary>
+        public static Path CheckIcon(Brush stroke = null)
+        {
+            return new Path
+            {
+                Data = Geometry.Parse("M2.5,8.5 L6,12 L13.5,3.5"),
+                Stroke = stroke ?? Brushes.White,
+                StrokeThickness = 2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        /// <summary>Bút chì sửa vector nhỏ cho mục hàng đợi.</summary>
+        public static Path PencilIcon()
+        {
+            return new Path
+            {
+                Data = Geometry.Parse("M9.5,1.8 L12.2,4.5 L5,11.7 L1.8,12.7 L2.8,9.5 Z M8,3.3 L10.7,6"),
+                Stroke = MutedBrush,
+                StrokeThickness = 1.3,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 14,
+                Height = 14,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        /// <summary>Dấu × xóa vector nhỏ cho mục hàng đợi.</summary>
+        public static Path CloseIcon()
+        {
+            return new Path
+            {
+                Data = Geometry.Parse("M3,3 L11,11 M11,3 L3,11"),
+                Stroke = MutedBrush,
+                StrokeThickness = 1.5,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Width = 14,
+                Height = 14,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        /// <summary>Mũi tên đẩy lên đầu hàng đợi vector nhỏ.</summary>
+        public static Path ArrowUpIcon()
+        {
+            return new Path
+            {
+                Data = Geometry.Parse("M7,12.5 L7,2 M3,5.5 L7,1.8 L11,5.5"),
+                Stroke = MutedBrush,
+                StrokeThickness = 1.5,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 14,
+                Height = 14,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        /// <summary>Nút icon nhỏ không viền (sửa/xóa/đẩy lên ở hàng đợi, sao
+        /// chép ở code block): vùng bấm 24x24, nền trong suốt.</summary>
+        public static Button SmallIconButton(UIElement icon, string toolTip)
+        {
+            var b = new Button
+            {
+                Content = icon,
+                Template = ButtonTemplate,
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(0),
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = toolTip
+            };
+            return b;
         }
 
         /// <summary>Nút chữ không viền cho header (Lịch sử / Checkpoint / Undo / Chat mới / Cài đặt).</summary>
@@ -796,7 +916,7 @@ namespace VibeLor.VS2022
         public static ContextMenu CopyMenu(Func<string> getText)
         {
             var menu = new ContextMenu();
-            var item = new MenuItem { Header = "Sao chép" };
+            var item = new MenuItem { Header = "Sao chép", Icon = CopyIcon() };
             item.Click += (s, e) =>
             {
                 try

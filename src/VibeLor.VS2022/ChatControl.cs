@@ -36,6 +36,17 @@ namespace VibeLor.VS2022
         private TextBox _input;
         private TextBlock _placeholder;
         private WrapPanel _mentionBar;
+        // Hàng đợi tin nhắn: AI đang xử lý mà gửi tiếp thì vào queue, hiện
+        // ngay trên ô nhập (mỗi mục 1 dòng đầu, sửa/xóa/đẩy lên đầu được),
+        // lượt xong tự chạy mục tiếp theo; Dừng/lỗi thì queue tạm dừng chờ
+        // bấm Tiếp tục (góp ý Gemini Neon 30/12/2026).
+        private readonly PromptQueue _queue = new PromptQueue();
+        private Border _queueTray;
+        private StackPanel _queueList;
+        private TextBlock _queueHeader;
+        private Button _queueResumeBtn, _queueClearBtn;
+        private string _stashedDraft; // bản nháp cất tạm khi sửa mục hàng đợi
+        private bool _sendIconIsCheck; // icon nút Gửi đang là dấu tick Lưu
         private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn;
         private ComboBox _modeCombo, _approvalCombo, _modelCombo;
         private Button _scrollDownBtn;
@@ -176,6 +187,7 @@ namespace VibeLor.VS2022
             statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            statusBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _statusDot = new Ellipse
             {
                 Width = 8,
@@ -193,13 +205,29 @@ namespace VibeLor.VS2022
             _status.ToolTip = "Sẵn sàng.";
             Grid.SetColumn(_status, 1);
             statusBar.Children.Add(_status);
+            // Nút Dừng task đang chạy nằm ở thanh trạng thái, KHÔNG chiếm chỗ
+            // nút Gửi nữa (user chốt queue 30/12/2026): nút Gửi luôn hiện để
+            // gửi tiếp vào hàng đợi, Dừng tách riêng tránh bấm nhầm. Chỉ hiện
+            // khi đang xử lý.
+            _stopBtn = Theme.GhostButton("■ Dừng");
+            _stopBtn.Foreground = Theme.Danger;
+            _stopBtn.FontWeight = FontWeights.SemiBold;
+            _stopBtn.FontSize = 11.5;
+            _stopBtn.Padding = new Thickness(8, 1, 8, 2);
+            _stopBtn.Margin = new Thickness(8, 0, 0, 0);
+            _stopBtn.VerticalAlignment = VerticalAlignment.Center;
+            _stopBtn.Visibility = Visibility.Collapsed;
+            _stopBtn.ToolTip = "Dừng task đang chạy (Ctrl+Break) — hàng đợi giữ nguyên, tạm dừng chờ Tiếp tục";
+            _stopBtn.Click += OnStopClick;
+            Grid.SetColumn(_stopBtn, 2);
+            statusBar.Children.Add(_stopBtn);
             _tokenLabel = Theme.Text("", 11, false, true);
             _tokenLabel.VerticalAlignment = VerticalAlignment.Center;
             _tokenLabel.Margin = new Thickness(10, 0, 0, 0);
             _tokenLabel.TextWrapping = TextWrapping.NoWrap;
             _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
             _tokenLabel.MaxWidth = 220;
-            Grid.SetColumn(_tokenLabel, 2);
+            Grid.SetColumn(_tokenLabel, 3);
             statusBar.Children.Add(_tokenLabel);
             DockPanel.SetDock(statusBar, Dock.Bottom);
             root.Children.Add(statusBar);
@@ -215,6 +243,63 @@ namespace VibeLor.VS2022
             inputCard.Padding = new Thickness(12, 10, 12, 8);
             inputCard.CornerRadius = new CornerRadius(16);
             var inputStack = new StackPanel();
+
+            // Khay hàng đợi ngay trên ô nhập: header "Hàng đợi (n)" + Tiếp tục
+            // (khi tạm dừng) / Xóa hết, danh sách tối đa ~3 dòng cuộn dọc, mỗi
+            // mục chỉ hiện dòng đầu + nút sửa/xóa/đẩy lên đầu. Rỗng thì ẩn hẳn.
+            _queueTray = new Border
+            {
+                Background = Theme.SurfaceAltBrush,
+                BorderBrush = Theme.BorderSoftBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(8, 5, 6, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var queueStack = new StackPanel();
+            var queueHead = new Grid();
+            queueHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            queueHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            queueHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _queueHeader = Theme.Text("Hàng đợi", 11, true, true);
+            _queueHeader.TextWrapping = TextWrapping.NoWrap;
+            _queueHeader.TextTrimming = TextTrimming.CharacterEllipsis;
+            _queueHeader.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_queueHeader, 0);
+            queueHead.Children.Add(_queueHeader);
+            _queueResumeBtn = Theme.GhostButton("▶ Tiếp tục");
+            _queueResumeBtn.Foreground = Theme.Accent;
+            _queueResumeBtn.FontWeight = FontWeights.SemiBold;
+            _queueResumeBtn.FontSize = 11;
+            _queueResumeBtn.Padding = new Thickness(7, 1, 7, 2);
+            _queueResumeBtn.Margin = new Thickness(0);
+            _queueResumeBtn.Visibility = Visibility.Collapsed;
+            _queueResumeBtn.ToolTip = "Chạy tiếp hàng đợi từ mục đầu tiên";
+            _queueResumeBtn.Click += (s, e) => ResumeQueue();
+            Grid.SetColumn(_queueResumeBtn, 1);
+            queueHead.Children.Add(_queueResumeBtn);
+            _queueClearBtn = Theme.GhostButton("Xóa hết");
+            _queueClearBtn.FontSize = 11;
+            _queueClearBtn.Padding = new Thickness(7, 1, 7, 2);
+            _queueClearBtn.Margin = new Thickness(0);
+            _queueClearBtn.Visibility = Visibility.Collapsed;
+            _queueClearBtn.ToolTip = "Xóa toàn bộ tin đang chờ trong hàng đợi";
+            _queueClearBtn.Click += (s, e) => ClearQueue();
+            Grid.SetColumn(_queueClearBtn, 2);
+            queueHead.Children.Add(_queueClearBtn);
+            queueStack.Children.Add(queueHead);
+            _queueList = new StackPanel { Margin = new Thickness(0, 3, 0, 0) };
+            var queueScroll = new ScrollViewer
+            {
+                Content = _queueList,
+                MaxHeight = 84,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            queueStack.Children.Add(queueScroll);
+            _queueTray.Child = queueStack;
+            inputStack.Children.Add(_queueTray);
 
             _mentionBar = new WrapPanel
             {
@@ -267,22 +352,22 @@ namespace VibeLor.VS2022
                 Margin = new Thickness(0, 0, 4, 0)
             };
             var mentionBtn = Theme.GhostButton("@");
-            mentionBtn.Width = 28;
-            mentionBtn.Height = 32;
+            mentionBtn.Width = 24;
+            mentionBtn.Height = 28;
             mentionBtn.Padding = new Thickness(0);
             mentionBtn.Margin = new Thickness(0, 0, 2, 0);
-            mentionBtn.FontSize = 14;
+            mentionBtn.FontSize = 13;
             mentionBtn.FontWeight = FontWeights.SemiBold;
             mentionBtn.Foreground = Theme.MutedBrush;
             mentionBtn.ToolTip = "Đính kèm file/thư mục vào ngữ cảnh (@duong/dan/file)";
             mentionBtn.Click += (s, e) => InsertMentionMark();
             quickButtons.Children.Add(mentionBtn);
             var slashBtn = Theme.GhostButton("/");
-            slashBtn.Width = 28;
-            slashBtn.Height = 32;
+            slashBtn.Width = 24;
+            slashBtn.Height = 28;
             slashBtn.Padding = new Thickness(0);
             slashBtn.Margin = new Thickness(0);
-            slashBtn.FontSize = 14;
+            slashBtn.FontSize = 13;
             slashBtn.FontWeight = FontWeights.SemiBold;
             slashBtn.Foreground = Theme.MutedBrush;
             slashBtn.ToolTip = "Lệnh tắt: /fix sửa lỗi · /test viết test · /review rà soát · /explain giải thích · /comment viết chú thích";
@@ -292,11 +377,11 @@ namespace VibeLor.VS2022
             composerBar.Children.Add(quickButtons);
 
             var pickers = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            _modelCombo = Theme.Combo(118);
-            _modelCombo.MaxWidth = 190;
-            _modelCombo.FontSize = 11.5;
-            _modelCombo.Height = 32;
-            _modelCombo.Margin = new Thickness(0, 0, 6, 0);
+            _modelCombo = Theme.Combo(92);
+            _modelCombo.MaxWidth = 140;
+            _modelCombo.FontSize = 11;
+            _modelCombo.Height = 28;
+            _modelCombo.Margin = new Thickness(0, 0, 4, 0);
             _modelCombo.ToolTip = "Chọn model từ danh sách gateway trả về (bấm để xổ list; đổi model áp dụng ngay lượt sau)";
             _modelCombo.SelectionChanged += OnModelComboSelectionChanged;
             _modelCombo.DropDownOpened += (s, e) =>
@@ -309,10 +394,10 @@ namespace VibeLor.VS2022
             pickers.Children.Add(_modelCombo);
 
             _modeCombo = Theme.Combo(new[] { "Agent", "Chat", "Plan" },
-                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 70);
-            _modeCombo.FontSize = 11.5;
-            _modeCombo.Height = 32;
-            _modeCombo.Margin = new Thickness(0, 0, 6, 0);
+                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 60);
+            _modeCombo.FontSize = 11;
+            _modeCombo.Height = 28;
+            _modeCombo.Margin = new Thickness(0, 0, 4, 0);
             _modeCombo.ToolTip = "Agent: tự sửa/build/test. Chat: hỏi đáp. Plan: chỉ lập kế hoạch.";
             _modeCombo.SelectionChanged += (s, e) =>
             {
@@ -324,10 +409,10 @@ namespace VibeLor.VS2022
             pickers.Children.Add(_modeCombo);
 
             _approvalCombo = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
-                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 84);
-            _approvalCombo.FontSize = 11.5;
-            _approvalCombo.Height = 32;
-            _approvalCombo.Margin = new Thickness(0, 0, 6, 0);
+                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 74);
+            _approvalCombo.FontSize = 11;
+            _approvalCombo.Height = 28;
+            _approvalCombo.Margin = new Thickness(0, 0, 4, 0);
             _approvalCombo.ToolTip = "Duyệt thay đổi — Ask: hỏi trước mọi thay đổi. AutoEdit: tự sửa/tạo file. FullAuto: tự làm hết. Custom: tick từng loại trong Cài đặt.";
             _approvalCombo.SelectionChanged += (s, e) =>
             {
@@ -338,30 +423,18 @@ namespace VibeLor.VS2022
             pickers.Children.Add(_approvalCombo);
             Grid.SetColumn(pickers, 1);
             composerBar.Children.Add(pickers);
-
-            // Nút Gửi/Dừng tròn 32x32, thẳng hàng tuyệt đối với hàng pill 32px
-            // (bản 1.2.17 nút 34x34 bo góc 8 + glyph ↑ lệch tâm trông ngượng/lệch).
-            // Hai nút chồng cùng một ô: đang xử lý đổi Gửi → Dừng tại chỗ,
-            // không nhảy vị trí, không đổi kích thước hàng toolbar.
-            var actionButtons = new Grid
-            {
-                Width = 32,
-                Height = 32,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(6, 0, 0, 0)
-            };
+            // Nút Gửi ô vuông bo góc kiểu logo 28x28, thẳng hàng với hàng pill
+            // gọn 28px. LUÔN hiện (queue 30/12/2026): đang xử lý bấm Gửi là
+            // tin vào hàng đợi; nút Dừng task nằm ở thanh trạng thái bên dưới,
+            // tách riêng tránh bấm nhầm. Đang sửa mục hàng đợi thì icon đổi
+            // dấu tick Lưu.
             _sendBtn = Theme.CircleIconButton(Theme.SendArrowIcon(), true);
-            _sendBtn.ToolTip = "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng";
+            _sendBtn.VerticalAlignment = VerticalAlignment.Bottom;
+            _sendBtn.Margin = new Thickness(4, 0, 0, 0);
+            _sendBtn.ToolTip = "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng · đang xử lý thì gửi vào hàng đợi";
             _sendBtn.Click += OnSendClick;
-            _stopBtn = Theme.CircleIconButton(Theme.StopSquareIcon());
-            _stopBtn.BorderBrush = Theme.Danger;
-            _stopBtn.Visibility = Visibility.Collapsed;
-            _stopBtn.ToolTip = "Dừng agent đang chạy";
-            _stopBtn.Click += OnStopClick;
-            actionButtons.Children.Add(_sendBtn);
-            actionButtons.Children.Add(_stopBtn);
-            Grid.SetColumn(actionButtons, 2);
-            composerBar.Children.Add(actionButtons);
+            Grid.SetColumn(_sendBtn, 2);
+            composerBar.Children.Add(_sendBtn);
             inputStack.Children.Add(composerBar);
 
             inputCard.Child = inputStack;
@@ -396,15 +469,273 @@ namespace VibeLor.VS2022
 
         private void OnSendClick(object sender, RoutedEventArgs e)
         {
-            FireAndObserve(SendAsync());
+            SubmitInput();
         }
 
         private void OnInputPreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // Ctrl+Break / Shift+Esc: dừng task đang chạy (Esc đơn để VS trả
+            // focus về editor, không cướp). Đang sửa mục hàng đợi: Esc hủy sửa.
+            if ((e.Key == Key.Cancel && (Keyboard.Modifiers & ModifierKeys.Control) != 0) ||
+                (e.Key == Key.Escape && (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
+            {
+                e.Handled = true;
+                OnStopClick(this, e);
+                return;
+            }
+            if (e.Key == Key.Escape && _queue.EditingId != null)
+            {
+                e.Handled = true;
+                CancelQueueEdit();
+                return;
+            }
+            // Ô nhập trống + ↑: sửa nhanh mục vừa queue cuối cùng (vừa Enter
+            // xong nhớ ra thiếu ý/gõ sai — không phải rời bàn phím).
+            if (e.Key == Key.Up && string.IsNullOrWhiteSpace(_input.Text) &&
+                _queue.Count > 0 && _queue.EditingId == null)
+            {
+                e.Handled = true;
+                EditQueueItem(_queue.Items[_queue.Count - 1].Id);
+                return;
+            }
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 e.Handled = true;
-                FireAndObserve(SendAsync());
+                SubmitInput();
+            }
+        }
+
+        /// <summary>Gửi từ ô nhập: đang sửa mục hàng đợi thì lưu bản sửa; đang
+        /// xử lý thì tin vào hàng đợi; rảnh thì chạy ngay (kể cả khi hàng đợi
+        /// đang tạm dừng — tin mới chạy trước để chấn chỉnh, queue cũ chờ
+        /// bấm Tiếp tục).</summary>
+        private void SubmitInput()
+        {
+            if (_queue.EditingId != null)
+            {
+                CommitQueueEdit();
+                return;
+            }
+            string task = PromptShortcuts.Expand(_input.Text.Trim());
+            if (task.Length == 0) return;
+            if (_cts != null)
+            {
+                EnqueuePrompt(task);
+                return;
+            }
+            _input.Text = "";
+            FireAndObserve(RunLoopAsync(task));
+        }
+
+        /// <summary>Đưa tin vào hàng đợi khi đang xử lý. Đầy (10) thì giữ nguyên
+        /// chữ trong ô nhập + báo rõ, không nuốt tin.</summary>
+        private void EnqueuePrompt(string task)
+        {
+            var item = _queue.Enqueue(task);
+            if (item == null)
+            {
+                SetStatus("Hàng đợi đã đầy (" + PromptQueue.MaxItems + "/" + PromptQueue.MaxItems +
+                    ") — chờ lượt hiện tại xong hoặc xóa bớt mục.", Theme.Warning);
+                return;
+            }
+            _input.Text = "";
+            RefreshQueueTray();
+            UpdateInputState();
+            SetStatus("Đã vào hàng đợi (#" + _queue.Count + ") — chạy sau lượt hiện tại, sửa/xóa ngay trên ô nhập.", Theme.Accent);
+            _input.Focus();
+        }
+
+        /// <summary>Dựng lại khay hàng đợi trên ô nhập: header trạng thái +
+        /// từng mục 1 dòng đầu (mục đầu nền nhấn + nhãn Tiếp, mục đang sửa
+        /// viền nhấn + nhãn Đang sửa) kèm nút đẩy lên đầu/sửa/xóa.</summary>
+        private void RefreshQueueTray()
+        {
+            if (_queueTray == null) return;
+            _queueList.Children.Clear();
+            if (_queue.Count == 0)
+            {
+                _queueTray.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _queueTray.Visibility = Visibility.Visible;
+            int editingIdx = _queue.IndexOf(_queue.EditingId);
+            _queueHeader.Text = editingIdx >= 0
+                ? "Đang sửa mục #" + (editingIdx + 1) + " — Enter lưu · Esc hủy"
+                : _queue.IsPaused
+                    ? "Hàng đợi tạm dừng (" + _queue.Count + ")" +
+                      (string.IsNullOrEmpty(_queue.PauseReason) ? "" : " — " + _queue.PauseReason)
+                    : "Hàng đợi (" + _queue.Count + (_queue.IsFull ? "/" + PromptQueue.MaxItems + " — đầy" : "") + ")";
+            _queueHeader.Foreground = _queue.IsPaused && editingIdx < 0 ? Theme.Warning : Theme.MutedBrush;
+            _queueResumeBtn.Visibility = _queue.IsPaused && _cts == null
+                ? Visibility.Visible : Visibility.Collapsed;
+            _queueClearBtn.Visibility = _queue.Count >= 2 ? Visibility.Visible : Visibility.Collapsed;
+
+            for (int i = 0; i < _queue.Count; i++)
+            {
+                var item = _queue.Items[i];
+                bool isHead = i == 0;
+                bool isEditing = item.Id == _queue.EditingId;
+                var row = new Border
+                {
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(7, 2, 2, 2),
+                    Margin = new Thickness(0, 1, 0, 1),
+                    Background = isHead ? Theme.AccentSoftBg : Brushes.Transparent,
+                    BorderBrush = isEditing ? Theme.Accent : Brushes.Transparent,
+                    BorderThickness = new Thickness(1)
+                };
+                var grid = new Grid();
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var num = Theme.Text(isEditing ? "Sửa" : isHead ? "Tiếp" : (i + 1).ToString(),
+                    10, true, !isHead && !isEditing);
+                if (isHead || isEditing) num.Foreground = Theme.Accent;
+                num.Width = 30;
+                num.VerticalAlignment = VerticalAlignment.Center;
+                num.TextWrapping = TextWrapping.NoWrap;
+                Grid.SetColumn(num, 0);
+                grid.Children.Add(num);
+
+                int extraLines;
+                string preview = PromptQueue.FirstLinePreview(item.Text, 90, out extraLines);
+                if (extraLines > 0) preview += "  (+" + extraLines + " dòng)";
+                var label = Theme.Text(preview, 12);
+                label.TextWrapping = TextWrapping.NoWrap;
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.ToolTip = item.Text.Length > 600 ? item.Text.Substring(0, 600) + "…" : item.Text;
+                Grid.SetColumn(label, 1);
+                grid.Children.Add(label);
+
+                var buttons = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Opacity = 0.55,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                string id = item.Id;
+                if (!isHead)
+                {
+                    var upBtn = Theme.SmallIconButton(Theme.ArrowUpIcon(), "Đẩy lên đầu hàng đợi (chạy tiếp theo)");
+                    upBtn.Click += (s, e) => { _queue.MoveToFront(id); RefreshQueueTray(); };
+                    buttons.Children.Add(upBtn);
+                }
+                var editBtn = Theme.SmallIconButton(Theme.PencilIcon(),
+                    "Sửa mục này (nội dung hiện trong ô nhập, giữ nguyên vị trí)");
+                editBtn.Click += (s, e) => EditQueueItem(id);
+                buttons.Children.Add(editBtn);
+                var delBtn = Theme.SmallIconButton(Theme.CloseIcon(), "Xóa mục này khỏi hàng đợi");
+                delBtn.Click += (s, e) => DeleteQueueItem(id);
+                buttons.Children.Add(delBtn);
+                Grid.SetColumn(buttons, 2);
+                grid.Children.Add(buttons);
+
+                row.Child = grid;
+                row.MouseEnter += (s, e) => buttons.Opacity = 1;
+                row.MouseLeave += (s, e) => buttons.Opacity = 0.55;
+                row.MouseLeftButtonDown += (s, e) =>
+                {
+                    if (e.ClickCount == 2) EditQueueItem(id);
+                };
+                _queueList.Children.Add(row);
+            }
+        }
+
+        /// <summary>Sửa một mục hàng đợi: nội dung hiện trong ô nhập prompt,
+        /// bản nháp đang gõ dở được cất tạm và trả lại nguyên vẹn khi lưu/hủy
+        /// — không hỏi popup, không mất chữ.</summary>
+        private void EditQueueItem(string id)
+        {
+            if (_queue.EditingId == id) { _input.Focus(); return; }
+            if (_queue.EditingId != null)
+            {
+                // Đang sửa mục khác: lưu bản sửa hiện tại trước khi chuyển.
+                _queue.CommitEdit(PromptShortcuts.Expand(_input.Text.Trim()));
+            }
+            else
+            {
+                _stashedDraft = _input.Text;
+            }
+            string text = _queue.BeginEdit(id);
+            if (text == null) return;
+            _input.Text = text;
+            RefreshQueueTray();
+            UpdateInputState();
+            _input.Focus();
+            _input.CaretIndex = _input.Text.Length;
+        }
+
+        private void CommitQueueEdit()
+        {
+            string edited = PromptShortcuts.Expand(_input.Text.Trim());
+            _queue.CommitEdit(edited);
+            RestoreStashedDraft();
+            RefreshQueueTray();
+            UpdateInputState();
+            SetStatus(edited.Length == 0
+                ? "Đã xóa mục hàng đợi (sửa thành rỗng)."
+                : "Đã lưu bản sửa vào hàng đợi.", Theme.Success);
+            // Rảnh + queue không tạm dừng (vd sửa mục đầu lúc queue chờ chạy):
+            // lưu xong là chạy tiếp luôn.
+            KickQueueIfIdle();
+        }
+
+        private void CancelQueueEdit()
+        {
+            _queue.CancelEdit();
+            RestoreStashedDraft();
+            RefreshQueueTray();
+            UpdateInputState();
+            KickQueueIfIdle();
+        }
+
+        private void RestoreStashedDraft()
+        {
+            _input.Text = _stashedDraft ?? "";
+            _stashedDraft = null;
+            _input.Focus();
+            _input.CaretIndex = _input.Text.Length;
+        }
+
+        private void DeleteQueueItem(string id)
+        {
+            bool wasEditing = _queue.EditingId == id;
+            _queue.Remove(id);
+            if (wasEditing) RestoreStashedDraft();
+            RefreshQueueTray();
+            UpdateInputState();
+            KickQueueIfIdle();
+        }
+
+        private void ClearQueue()
+        {
+            bool wasEditing = _queue.EditingId != null;
+            _queue.Clear();
+            if (wasEditing) RestoreStashedDraft();
+            RefreshQueueTray();
+            UpdateInputState();
+            SetStatus("Đã xóa hàng đợi.", Theme.Warning);
+        }
+
+        /// <summary>Tiếp tục hàng đợi sau tạm dừng (Dừng/lỗi): chạy mục đầu
+        /// ngay nếu đang rảnh.</summary>
+        private void ResumeQueue()
+        {
+            _queue.Resume();
+            RefreshQueueTray();
+            KickQueueIfIdle();
+        }
+
+        private void KickQueueIfIdle()
+        {
+            if (_cts != null) return;
+            QueuedPrompt next;
+            if (_queue.TryDequeueNext(out next))
+            {
+                RefreshQueueTray();
+                FireAndObserve(RunLoopAsync(next.Text));
             }
         }
 
@@ -522,7 +853,25 @@ namespace VibeLor.VS2022
             _placeholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
             RefreshMentionChips();
             bool running = _cts != null;
-            _sendBtn.IsEnabled = !running && !string.IsNullOrWhiteSpace(_input.Text);
+            bool editing = _queue.EditingId != null;
+            // Nút Gửi luôn bấm được khi có chữ: đang xử lý thì gửi vào hàng
+            // đợi, đang sửa mục hàng đợi thì lưu bản sửa (icon dấu tick).
+            _sendBtn.IsEnabled = editing || !string.IsNullOrWhiteSpace(_input.Text);
+            if (editing != _sendIconIsCheck)
+            {
+                _sendIconIsCheck = editing;
+                _sendBtn.Content = editing ? (UIElement)Theme.CheckIcon() : Theme.SendArrowIcon();
+            }
+            _sendBtn.ToolTip = editing
+                ? "Lưu bản sửa mục hàng đợi (Enter) · Esc hủy"
+                : running
+                    ? "Thêm vào hàng đợi (Enter) — chạy sau lượt hiện tại · Shift+Enter xuống dòng"
+                    : "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng";
+            _placeholder.Text = editing
+                ? "Đang sửa mục hàng đợi…"
+                : running
+                    ? "AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…"
+                    : "Mô tả việc cần làm, hoặc hỏi VibeLor…";
             _undoBtn.IsEnabled = !running;
             _checkpointBtn.IsEnabled = !running;
             // Cài đặt + Lịch sử KHÔNG khóa khi đang xử lý (user chốt 30/12/2026):
@@ -647,7 +996,8 @@ namespace VibeLor.VS2022
                 : idle < 30 ? "đang chờ chữ tiếp theo " + idle + "s"
                 : "chưa có phản hồi mới " + idle + "s — còn " + Math.Max(0, idleLimit - idle) +
                   "s nữa sẽ báo timeout im lặng";
-            _status.Text = _statusBase + "  •  " + elapsed + "s  •  " + alive;
+            _status.Text = _statusBase + "  •  " + elapsed + "s  •  " + alive +
+                (_queue.Count > 0 ? "  •  hàng đợi " + _queue.Count : "");
             _status.ToolTip = _status.Text;
             if (_statusDot != null)
                 _statusDot.Fill = idle >= 30 ? Theme.Warning : Theme.Accent;
@@ -662,7 +1012,8 @@ namespace VibeLor.VS2022
             var body = Theme.Text(
                 "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong — duyệt diff theo Ask/AutoEdit/FullAuto.\n" +
                 "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải > VibeLor: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.\n" +
-                "Chọn model ngay ở hàng dưới ô nhập; lệnh tắt /fix /test /review /explain /comment.",
+                "Chọn model ngay ở hàng dưới ô nhập; lệnh tắt /fix /test /review /explain /comment.\n" +
+                "AI đang xử lý vẫn gõ gửi tiếp được — tin vào hàng đợi ngay trên ô nhập, sửa/xóa/đẩy lên đầu tùy ý, xong lượt tự chạy tiếp.",
                 12.5, false, true);
             body.Margin = new Thickness(0, 4, 0, 10);
             panel.Children.Add(body);
@@ -778,10 +1129,20 @@ namespace VibeLor.VS2022
         {
             if (_cts != null)
             {
-                AddSystemCard("Agent đang chạy — bấm Dừng trước khi mở chat mới.");
+                AddSystemCard("Agent đang chạy — bấm Dừng trước khi mở chat mới (hàng đợi giữ nguyên).");
                 return;
             }
+            // Hàng đợi gắn với phiên này: chat mới là xóa queue, hỏi trước
+            // để không mất công gõ các tin đang chờ.
+            if (_queue.Count > 0 && MessageBox.Show(
+                    "Còn " + _queue.Count + " tin trong hàng đợi của phiên này. Mở chat mới sẽ xóa hàng đợi. Tiếp tục?",
+                    "VibeLor — Chat mới", MessageBoxButton.OKCancel,
+                    MessageBoxImage.Warning) != MessageBoxResult.OK)
+                return;
             CancelActiveRun();
+            _queue.Clear();
+            _stashedDraft = null;
+            RefreshQueueTray();
             SaveSession();
             _agent = NewAgent();
             _sessionId = null;
@@ -796,41 +1157,82 @@ namespace VibeLor.VS2022
 
         public async Task SendPromptAsync(string prompt)
         {
-            if (_cts != null)
+            // Lệnh chuột phải khi đang xử lý: vào hàng đợi thay vì bị chặn.
+            // Đang sửa mục hàng đợi cũng vậy — không ghi đè bản sửa/nháp.
+            if (_cts != null || _queue.EditingId != null)
             {
-                AddSystemCard("Agent đang chạy lượt trước — bấm Dừng trước khi gửi yêu cầu mới.");
+                EnqueuePrompt(PromptShortcuts.Expand(prompt.Trim()));
                 return;
             }
             // Không ghi đè bản nháp user đang gõ dở
-            _input.Text = string.IsNullOrWhiteSpace(_input.Text) ? prompt : _input.Text.Trim() + "\n\n" + prompt;
-            await SendAsync();
+            string task = string.IsNullOrWhiteSpace(_input.Text)
+                ? prompt : _input.Text.Trim() + "\n\n" + prompt;
+            _input.Text = "";
+            await RunLoopAsync(PromptShortcuts.Expand(task.Trim()));
         }
 
-        private async Task SendAsync()
+        /// <summary>Vòng chạy: chạy một lượt, thành công thì tự lấy mục đầu
+        /// hàng đợi chạy tiếp (FIFO) tới khi hết. Bấm Dừng/lỗi thì queue
+        /// chuyển tạm dừng — giữ nguyên chờ bấm Tiếp tục, không chạy mù.</summary>
+        private async Task RunLoopAsync(string firstTask)
         {
-            string task = PromptShortcuts.Expand(_input.Text.Trim());
-            if (task.Length == 0 || _cts != null) return;
+            string task = firstTask;
+            while (!string.IsNullOrWhiteSpace(task))
+            {
+                bool ok = await RunOneAsync(task);
+                if (!ok)
+                {
+                    if (_queue.Count > 0)
+                    {
+                        RefreshQueueTray();
+                        AddSystemCard("Hàng đợi tạm dừng (" + _queue.Count +
+                            " tin đang chờ) — bấm ▶ Tiếp tục trên ô nhập để chạy tiếp, hoặc xóa/sửa các mục trước.");
+                    }
+                    return;
+                }
+                QueuedPrompt next;
+                if (!_queue.TryDequeueNext(out next))
+                {
+                    if (_queue.IsHeadHeldForEdit)
+                        SetStatus("Mục đầu hàng đợi đang được sửa — lưu/hủy xong sẽ chạy tiếp.", Theme.Warning);
+                    RefreshQueueTray();
+                    return;
+                }
+                RefreshQueueTray();
+                task = next.Text;
+            }
+        }
+
+        /// <summary>Chạy đúng một lượt. Trả về true khi xong bình thường
+        /// (queue được chạy tiếp), false khi dừng/lỗi/chưa cấu hình API.</summary>
+        private async Task<bool> RunOneAsync(string task)
+        {
+            if (task.Length == 0 || _cts != null) return false;
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl) || string.IsNullOrWhiteSpace(_settings.Model))
             {
                 AddSystemCard("Chưa cấu hình API. Mở Cài đặt, nhập Base URL + API key + model rồi thử lại.");
+                _queue.Pause("chưa cấu hình API");
                 OpenSettings();
-                return;
+                return false;
             }
 
-            _input.Text = "";
+            // Không đụng ô nhập ở đây: bản nháp đang gõ dở / bản sửa mục
+            // hàng đợi phải sống qua các lượt queue tự chạy.
             _autoScroll = true;
             AddUserCard(task);
 
             int runId = ++_activeRunId;
             var cts = new CancellationTokenSource();
             _cts = cts;
-            _sendBtn.Visibility = Visibility.Collapsed;
             _stopBtn.Visibility = Visibility.Visible;
             _stopBtn.IsEnabled = true;
             UpdateInputState();
+            RefreshQueueTray();
             _runStartedUtc = DateTime.UtcNow;
             _lastEventUtc = DateTime.UtcNow;
-            SetStatus("Đang làm việc…", Theme.Accent);
+            SetStatus(_queue.Count > 0
+                ? "Đang làm việc… (hàng đợi còn " + _queue.Count + ")"
+                : "Đang làm việc…", Theme.Accent);
             _streamingCard = null;
             _streamingText = null;
             _streamingPanel = null;
@@ -838,16 +1240,20 @@ namespace VibeLor.VS2022
             _streamDirty = false;
 
             var currentAgent = _agent;
+            bool ok = false;
             try
             {
                 await Task.Run(async () =>
                 {
                     await currentAgent.RunAsync(task, ev => OnAgentEvent(runId, ev), cts.Token);
                 });
-                if (runId == _activeRunId)
+                ok = runId == _activeRunId;
+                if (ok)
                 {
                     FinalizeStreamingCard();
-                    SetStatus("Xong.", Theme.Success);
+                    SetStatus(_queue.Count > 0 && !_queue.IsPaused
+                        ? "Xong — chạy tiếp hàng đợi…"
+                        : "Xong.", Theme.Success);
                 }
             }
             catch (OperationCanceledException)
@@ -857,6 +1263,7 @@ namespace VibeLor.VS2022
                     FinalizeStreamingCard();
                     SetStatus("Đã dừng.", Theme.Warning);
                     AddSystemCard("Đã dừng theo yêu cầu. Thay đổi đã áp dụng vẫn giữ, bấm Undo hoặc Checkpoint để hoàn tác.");
+                    _queue.Pause("đã bấm Dừng");
                 }
             }
             catch (Exception ex)
@@ -866,6 +1273,7 @@ namespace VibeLor.VS2022
                     FinalizeStreamingCard();
                     SetStatus("Lỗi.", Theme.Danger);
                     AddErrorCard(ex.Message);
+                    _queue.Pause("lượt trước lỗi");
                 }
             }
             finally
@@ -874,30 +1282,20 @@ namespace VibeLor.VS2022
                 cts.Dispose();
                 if (_cts == cts) _cts = null;
                 ApplyPendingSettings();
+                _stopBtn.Visibility = Visibility.Collapsed;
+                _stopBtn.IsEnabled = true;
+                UpdateInputState();
+                RefreshQueueTray();
                 if (runId == _activeRunId)
                 {
-                    _sendBtn.Visibility = Visibility.Visible;
-                    _stopBtn.Visibility = Visibility.Collapsed;
-                    _stopBtn.IsEnabled = true;
-                    UpdateInputState();
                     SaveSession();
                     SaveSettingsSafe(); // lưu resolved_base_url học được trong lượt
                     UpdateTokenLabel();
                     ScrollToEndIfPinned();
                     if (IsKeyboardFocusWithin) _input.Focus();
                 }
-                else
-                {
-                    // Phiên đã bị đổi (Chat mới / Lịch sử) trong lúc chạy: đảm bảo nút về đúng trạng thái rảnh.
-                    if (_cts == null)
-                    {
-                        _sendBtn.Visibility = Visibility.Visible;
-                        _stopBtn.Visibility = Visibility.Collapsed;
-                        _stopBtn.IsEnabled = true;
-                        UpdateInputState();
-                    }
-                }
             }
+            return ok;
         }
 
         private void DrainPendingStreamText()
@@ -1403,12 +1801,25 @@ namespace VibeLor.VS2022
             Grid.SetColumn(langLabel, 0);
             headRow.Children.Add(langLabel);
             string codeCopy = code;
-            var copyBtn = Theme.GhostButton("Sao chép");
-            copyBtn.FontSize = 11;
-            copyBtn.Padding = new Thickness(7, 2, 7, 3);
+            // Nút sao chép dạng icon (user chốt 30/12/2026): bấm xong icon đổi
+            // dấu tick xanh + tooltip "Đã chép" 1,5 giây rồi về icon cũ.
+            var copyBtn = Theme.SmallIconButton(Theme.CopyIcon(), "Sao chép code");
             copyBtn.Click += (s, e) =>
             {
-                try { Clipboard.SetText(codeCopy); copyBtn.Content = "Đã chép"; }
+                try
+                {
+                    Clipboard.SetText(codeCopy);
+                    copyBtn.Content = Theme.CheckIcon(Theme.Success);
+                    copyBtn.ToolTip = "Đã chép";
+                    var revert = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                    revert.Tick += (s2, e2) =>
+                    {
+                        revert.Stop();
+                        copyBtn.Content = Theme.CopyIcon();
+                        copyBtn.ToolTip = "Sao chép code";
+                    };
+                    revert.Start();
+                }
                 catch { /* clipboard bị khóa tạm thời */ }
             };
             Grid.SetColumn(copyBtn, 1);
@@ -1698,8 +2109,11 @@ namespace VibeLor.VS2022
             {
                 int idx = list.SelectedIndex;
                 if (idx < 0 || idx >= sessions.Count) return;
-                if (_cts != null && MessageBox.Show(
-                        "Agent đang xử lý lượt hiện tại. Mở phiên này sẽ dừng lượt đó. Tiếp tục?",
+                if ((_cts != null || _queue.Count > 0) && MessageBox.Show(
+                        _cts != null
+                            ? "Agent đang xử lý lượt hiện tại. Mở phiên này sẽ dừng lượt đó" +
+                              (_queue.Count > 0 ? " và xóa hàng đợi (" + _queue.Count + " tin)" : "") + ". Tiếp tục?"
+                            : "Còn " + _queue.Count + " tin trong hàng đợi của phiên này. Mở phiên khác sẽ xóa hàng đợi. Tiếp tục?",
                         "VibeLor — Lịch sử chat", MessageBoxButton.OKCancel,
                         MessageBoxImage.Warning) != MessageBoxResult.OK)
                     return;
@@ -1713,6 +2127,9 @@ namespace VibeLor.VS2022
                 try { loaded = _storage.LoadSession(session.Id); }
                 catch (Exception ex) { AddErrorCard("Không mở được phiên: " + ex.Message); return; }
                 CancelActiveRun();
+                _queue.Clear();
+                _stashedDraft = null;
+                RefreshQueueTray();
                 _agent = NewAgent();
                 _agent.History.AddRange(loaded);
                 _sessionId = session.Id;
