@@ -142,6 +142,15 @@ jobs:
           if ($package -notmatch 'DispatcherPriority\.ApplicationIdle') {
             throw "Package.cs thiếu hoãn hiện tool window tới ApplicationIdle — hiện đồng bộ trong InitializeAsync gây lag khởi động VS"
           }
+          # SessionInfo là class lồng trong Storage: ChatControl ghi trần
+          # List<SessionInfo> là CS0246, build extension chết, không ra zip
+          # (CI 1.2.12-1.2.14 dính đúng lỗi này, release kẹt 1.2.6).
+          # Chỉ quét code ChatControl.cs, mẫu có dấu ngoặc nhọn nên comment
+          # lịch sử lỗi không tự giết guard.
+          $chat = Get-Content src/VibeLor.VS2022/ChatControl.cs -Raw
+          if ($chat -match 'List<SessionInfo>') {
+            throw "ChatControl.cs dùng SessionInfo trần — phải là Storage.SessionInfo (class lồng trong Storage)"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x

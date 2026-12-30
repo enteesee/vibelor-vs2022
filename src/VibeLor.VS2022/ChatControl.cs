@@ -1000,7 +1000,9 @@ namespace VibeLor.VS2022
                 return;
             }
             SaveSession(); // lưu phiên hiện tại trước, mở lịch sử không mất phiên đang dở
-            System.Collections.Generic.List<SessionInfo> sessions;
+            // SessionInfo là class lồng trong Storage (VibeLor.Core) — phải ghi đủ
+            // Storage.SessionInfo, ghi trần là CS0246 chết build CI (1.2.7-1.2.14).
+            System.Collections.Generic.List<Storage.SessionInfo> sessions;
             try { sessions = _storage.ListSessions(); }
             catch (Exception ex) { AddErrorCard("Không đọc được lịch sử: " + ex.Message); return; }
             if (sessions.Count == 0) { AddSystemCard("Chưa có lịch sử chat."); return; }
