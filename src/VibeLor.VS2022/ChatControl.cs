@@ -34,6 +34,7 @@ namespace VibeLor.VS2022
         private ScrollViewer _scroll;
         private TextBox _input;
         private TextBlock _placeholder;
+        private WrapPanel _mentionBar;
         private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn;
         private ComboBox _modeCombo, _approvalCombo, _modelCombo;
         private Button _scrollDownBtn;
@@ -202,41 +203,95 @@ namespace VibeLor.VS2022
             DockPanel.SetDock(statusBar, Dock.Bottom);
             root.Children.Add(statusBar);
 
-            // ----- Composer ghim đáy kiểu Cline: ô nhập trên, hàng điều khiển dưới
-            // (model chọn từ list gateway · chế độ · duyệt · Gửi/Dừng) -----
+            // ----- Composer ghim đáy kiểu Cline/Copilot (làm lại 1.2.17, bản cũ
+            // trông như form hành chính: hộp trống cao + 3 dropdown rời + nút Gửi
+            // lạc góc): MỘT thẻ liền mạch — chip @file/lệnh tắt (chỉ hiện khi gõ)
+            // → ô nhập tự giãn → vạch ngăn mảnh → toolbar trong thẻ: nút @ /,
+            // pill model/chế độ/duyệt, nút gửi tròn góc phải. Không dòng hint
+            // thừa (gợi ý nằm ở placeholder + tooltip từng nút). -----
             var inputCard = Theme.Card();
-            inputCard.Margin = new Thickness(12, 4, 12, 2);
-            inputCard.Padding = new Thickness(10, 8, 10, 8);
-            inputCard.CornerRadius = new CornerRadius(14);
+            inputCard.Margin = new Thickness(10, 4, 10, 2);
+            inputCard.Padding = new Thickness(12, 10, 12, 8);
+            inputCard.CornerRadius = new CornerRadius(16);
             var inputStack = new StackPanel();
+
+            _mentionBar = new WrapPanel
+            {
+                Margin = new Thickness(0, 0, 0, 7),
+                Visibility = Visibility.Collapsed
+            };
+            inputStack.Children.Add(_mentionBar);
 
             var inputHost = new Grid();
             _input = Theme.Input(true);
-            _input.MinHeight = 42;
-            _input.MaxHeight = 150;
-            _input.Padding = new Thickness(4, 4, 4, 4);
+            _input.FontSize = 13;
+            _input.MinHeight = 40;
+            _input.MaxHeight = 168;
+            _input.Padding = new Thickness(2, 3, 2, 3);
             _input.BorderThickness = new Thickness(0);
             _input.Background = Brushes.Transparent;
-            _input.ToolTip = "Nhập yêu cầu. Enter gửi, Shift+Enter xuống dòng. @duong/dan/file hoặc @thu-muc để đính kèm. Lệnh tắt: /fix /test /review /explain /comment.";
+            _input.ToolTip = "Enter gửi · Shift+Enter xuống dòng · @duong/dan/file đính kèm ngữ cảnh · /fix /test /review /explain /comment";
             _input.TextChanged += (s, e) => UpdateInputState();
             _input.PreviewKeyDown += OnInputPreviewKeyDown;
             _input.GotKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.Accent;
             _input.LostKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.BorderSoftBrush;
             inputHost.Children.Add(_input);
 
-            _placeholder = Theme.Text("Nhập yêu cầu…  (@file đính kèm · /fix /test /comment)", 12.5, false, true);
-            _placeholder.Margin = new Thickness(6, 5, 4, 4);
+            _placeholder = Theme.Text("Mô tả việc cần làm, hoặc hỏi VibeLor…", 13, false, true);
+            _placeholder.Margin = new Thickness(4, 4, 4, 4);
             _placeholder.IsHitTestVisible = false;
             inputHost.Children.Add(_placeholder);
             inputStack.Children.Add(inputHost);
 
-            var composerBar = new Grid { Margin = new Thickness(0, 7, 0, 0) };
+            var composerDivider = new Border
+            {
+                Height = 1,
+                Margin = new Thickness(0, 8, 0, 8),
+                Background = Theme.BorderSoftBrush,
+                Opacity = 0.55
+            };
+            inputStack.Children.Add(composerDivider);
+
+            var composerBar = new Grid();
+            composerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             composerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             composerBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            var quickButtons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0)
+            };
+            var mentionBtn = Theme.GhostButton("@");
+            mentionBtn.Width = 28;
+            mentionBtn.Height = 28;
+            mentionBtn.Padding = new Thickness(0);
+            mentionBtn.Margin = new Thickness(0, 0, 2, 0);
+            mentionBtn.FontSize = 14;
+            mentionBtn.FontWeight = FontWeights.SemiBold;
+            mentionBtn.Foreground = Theme.MutedBrush;
+            mentionBtn.ToolTip = "Đính kèm file/thư mục vào ngữ cảnh (@duong/dan/file)";
+            mentionBtn.Click += (s, e) => InsertMentionMark();
+            quickButtons.Children.Add(mentionBtn);
+            var slashBtn = Theme.GhostButton("/");
+            slashBtn.Width = 28;
+            slashBtn.Height = 28;
+            slashBtn.Padding = new Thickness(0);
+            slashBtn.Margin = new Thickness(0);
+            slashBtn.FontSize = 14;
+            slashBtn.FontWeight = FontWeights.SemiBold;
+            slashBtn.Foreground = Theme.MutedBrush;
+            slashBtn.ToolTip = "Lệnh tắt: /fix sửa lỗi · /test viết test · /review rà soát · /explain giải thích · /comment viết chú thích";
+            slashBtn.Click += (s, e) => InsertSlashMark();
+            quickButtons.Children.Add(slashBtn);
+            Grid.SetColumn(quickButtons, 0);
+            composerBar.Children.Add(quickButtons);
+
             var pickers = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            _modelCombo = Theme.Combo(150);
-            _modelCombo.MaxWidth = 250;
+            _modelCombo = Theme.Combo(118);
+            _modelCombo.MaxWidth = 190;
+            _modelCombo.FontSize = 11.5;
             _modelCombo.Margin = new Thickness(0, 2, 6, 2);
             _modelCombo.ToolTip = "Chọn model từ danh sách gateway trả về (bấm để xổ list; đổi model áp dụng ngay lượt sau)";
             _modelCombo.SelectionChanged += OnModelComboSelectionChanged;
@@ -250,7 +305,8 @@ namespace VibeLor.VS2022
             pickers.Children.Add(_modelCombo);
 
             _modeCombo = Theme.Combo(new[] { "Agent", "Chat", "Plan" },
-                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 76);
+                _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 70);
+            _modeCombo.FontSize = 11.5;
             _modeCombo.Margin = new Thickness(0, 2, 6, 2);
             _modeCombo.ToolTip = "Agent: tự sửa/build/test. Chat: hỏi đáp. Plan: chỉ lập kế hoạch.";
             _modeCombo.SelectionChanged += (s, e) =>
@@ -263,7 +319,8 @@ namespace VibeLor.VS2022
             pickers.Children.Add(_modeCombo);
 
             _approvalCombo = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
-                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 94);
+                Math.Max(0, Math.Min(3, (int)_settings.Approval)), 84);
+            _approvalCombo.FontSize = 11.5;
             _approvalCombo.Margin = new Thickness(0, 2, 6, 2);
             _approvalCombo.ToolTip = "Duyệt thay đổi — Ask: hỏi trước mọi thay đổi. AutoEdit: tự sửa/tạo file. FullAuto: tự làm hết. Custom: tick từng loại trong Cài đặt.";
             _approvalCombo.SelectionChanged += (s, e) =>
@@ -273,18 +330,30 @@ namespace VibeLor.VS2022
                 SaveSettingsSafe();
             };
             pickers.Children.Add(_approvalCombo);
-            Grid.SetColumn(pickers, 0);
+            Grid.SetColumn(pickers, 1);
             composerBar.Children.Add(pickers);
 
-            var actionButtons = new Grid { VerticalAlignment = VerticalAlignment.Center };
-            _sendBtn = Theme.Button("Gửi ↑", true);
+            // Nút gửi tròn kiểu Copilot/Cline: mũi tên lên, mờ khi chưa có chữ
+            // (template tự hạ opacity khi disabled), đang chạy đổi thành ■ Dừng.
+            var actionButtons = new Grid
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0)
+            };
+            _sendBtn = Theme.Button("↑", true);
+            _sendBtn.Width = 34;
+            _sendBtn.Height = 34;
             _sendBtn.Margin = new Thickness(0);
-            _sendBtn.Padding = new Thickness(16, 7, 16, 8);
-            _sendBtn.ToolTip = "Gửi yêu cầu (Enter)";
+            _sendBtn.Padding = new Thickness(0, 0, 0, 2);
+            _sendBtn.FontSize = 16;
+            _sendBtn.ToolTip = "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng";
             _sendBtn.Click += OnSendClick;
-            _stopBtn = Theme.Button("Dừng");
+            _stopBtn = Theme.Button("■");
+            _stopBtn.Width = 34;
+            _stopBtn.Height = 34;
             _stopBtn.Margin = new Thickness(0);
-            _stopBtn.Padding = new Thickness(16, 7, 16, 8);
+            _stopBtn.Padding = new Thickness(0, 0, 0, 1);
+            _stopBtn.FontSize = 11;
             _stopBtn.Foreground = Theme.Danger;
             _stopBtn.BorderBrush = Theme.Danger;
             _stopBtn.Visibility = Visibility.Collapsed;
@@ -292,14 +361,10 @@ namespace VibeLor.VS2022
             _stopBtn.Click += OnStopClick;
             actionButtons.Children.Add(_sendBtn);
             actionButtons.Children.Add(_stopBtn);
-            Grid.SetColumn(actionButtons, 1);
+            Grid.SetColumn(actionButtons, 2);
             composerBar.Children.Add(actionButtons);
             inputStack.Children.Add(composerBar);
 
-            var hint = Theme.Text("Enter gửi · Shift+Enter xuống dòng · bôi đen code chuột phải > VibeLor",
-                10.5, false, true);
-            hint.Margin = new Thickness(2, 6, 0, 0);
-            inputStack.Children.Add(hint);
             inputCard.Child = inputStack;
             DockPanel.SetDock(inputCard, Dock.Bottom);
             root.Children.Add(inputCard);
@@ -377,10 +442,86 @@ namespace VibeLor.VS2022
                 _scrollDownBtn.Visibility = _autoScroll ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        /// <summary>Nút @ ở toolbar composer: chèn "@" tại con trỏ (thêm dấu cách
+        /// trước nếu đang dính vào chữ) rồi trả focus về ô nhập để gõ đường dẫn.</summary>
+        private void InsertMentionMark()
+        {
+            if (_input == null) return;
+            int caret = Math.Max(0, Math.Min(_input.CaretIndex, _input.Text.Length));
+            string insert = caret > 0 && !char.IsWhiteSpace(_input.Text[caret - 1]) ? " @" : "@";
+            _input.Text = _input.Text.Insert(caret, insert);
+            _input.Focus();
+            _input.CaretIndex = caret + insert.Length;
+        }
+
+        /// <summary>Nút / ở toolbar composer: lệnh tắt chỉ ăn ở đầu prompt
+        /// (PromptShortcuts.Expand), nên chèn "/" lên đầu và đặt con trỏ ngay sau
+        /// để gõ fix/test/review/explain/comment; đã có "/" ở đầu thì chỉ focus.</summary>
+        private void InsertSlashMark()
+        {
+            if (_input == null) return;
+            if (!_input.Text.TrimStart().StartsWith("/"))
+                _input.Text = "/" + _input.Text.TrimStart();
+            _input.Focus();
+            _input.CaretIndex = Math.Min(1, _input.Text.Length);
+        }
+
+        /// <summary>Chip ngữ cảnh trên ô nhập: mỗi @file/@thu-muc đang gõ hiện 1
+        /// chip (đúng regex ExpandMentions của Agent, trùng thì gộp), lệnh tắt ở
+        /// đầu prompt hiện chip tên lệnh. Không có gì thì hàng chip ẩn hẳn —
+        /// composer không tốn chiều cao khi gõ thường.</summary>
+        private void RefreshMentionChips()
+        {
+            if (_mentionBar == null || _input == null) return;
+            _mentionBar.Children.Clear();
+            string text = _input.Text ?? "";
+            // Prompt dán cực dài: chỉ quét phần đầu cho chip (mention thật vẫn
+            // được Agent nạp đủ), tránh regex + dựng chip mỗi phím gõ gây lag.
+            string scan = text.Length > 20000 ? text.Substring(0, 20000) : text;
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int hidden = 0;
+            foreach (System.Text.RegularExpressions.Match m in
+                System.Text.RegularExpressions.Regex.Matches(scan, @"@([\w\.\-/\\]+)"))
+            {
+                string mention = m.Groups[1].Value.TrimEnd('.', '/', '\\');
+                if (mention.Length == 0 || !seen.Add(mention)) continue;
+                if (_mentionBar.Children.Count >= 8) { hidden++; continue; }
+                string label = "@" + mention;
+                if (label.Length > 42) label = "@…" + label.Substring(label.Length - 40);
+                _mentionBar.Children.Add(MentionChip(label));
+            }
+            if (hidden > 0) _mentionBar.Children.Add(MentionChip("+" + hidden + " @nữa"));
+            string head = text.TrimStart();
+            int sp = head.IndexOfAny(new[] { ' ', '\t', '\n', '\r' });
+            string first = (sp < 0 ? head : head.Substring(0, sp)).ToLowerInvariant();
+            if (first == "/fix" || first == "/test" || first == "/review" ||
+                first == "/explain" || first == "/comment")
+                _mentionBar.Children.Insert(0, MentionChip(first));
+            _mentionBar.Visibility = _mentionBar.Children.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private Border MentionChip(string label)
+        {
+            var text = Theme.Text(label, 11, false);
+            text.FontFamily = Theme.CodeFont;
+            text.Foreground = Theme.Accent;
+            text.TextWrapping = TextWrapping.NoWrap;
+            return new Border
+            {
+                Background = Theme.AccentSoftBg,
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 2, 8, 3),
+                Margin = new Thickness(0, 0, 6, 4),
+                Child = text
+            };
+        }
+
         private void UpdateInputState()
         {
             bool hasText = !string.IsNullOrEmpty(_input.Text);
             _placeholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
+            RefreshMentionChips();
             bool running = _cts != null;
             _sendBtn.IsEnabled = !running && !string.IsNullOrWhiteSpace(_input.Text);
             _undoBtn.IsEnabled = !running;

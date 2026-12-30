@@ -16,11 +16,11 @@ Kiểu Cline / Continue / Copilot, nhưng tối ưu cho **model yếu + ít toke
 |---|---|
 | ![Cài đặt VibeLor](docs/images/settings-dark.png) | ![Duyệt diff VibeLor](docs/images/approval-diff-dark.png) |
 
-| AI hỏi chọn phương án (bấm chọn) | |
+| AI hỏi chọn phương án (bấm chọn) | Form nhập prompt (composer) |
 |---|---|
-| ![Hộp chọn phương án VibeLor](docs/images/choice-dark.png) | |
+| ![Hộp chọn phương án VibeLor](docs/images/choice-dark.png) | ![Composer VibeLor](docs/images/composer-demo.png) |
 
-Giao diện (làm lại ở 1.2.16 theo góp ý Gemini Neon): header gọn logo gradient + gateway + nút Cài đặt, hàng nút nhỏ Chat mới / Lịch sử / Undo / Checkpoint; **composer ghim đáy kiểu Cline** — ô nhập trên, hàng dưới là **dropdown chọn model từ list gateway** + chế độ Agent/Chat/Plan + mức duyệt + nút **Gửi ↑**; thẻ tin nhắn full-width nền nổi nhẹ theo theme VS (palette suy từ màu nền tool window thật, đổi theme sáng/tối/blue là UI đổi theo), avatar vai trò Bạn/VibeLor; **code hiển thị dạng code block thật** (thẻ nền code, header ngôn ngữ + nút Sao chép, cuộn ngang riêng, tô màu từ khóa/chuỗi/số/chú thích), `code` nội dòng font mono nền code; thẻ tool/diff 1 dòng tóm tắt + thống kê `+thêm −bớt`, bấm **Xem diff / Chi tiết** mới bung; hộp duyệt thay đổi và hộp chọn phương án bấm chọn rõ ràng (phím 1–6, badge Khuyến nghị, tick *tự duyệt loại này từ nay*); dòng trạng thái chấm màu + token/% context; tự cuộn thông minh kèm nút nổi **↓ Xuống cuối** khi đang đọc lại phía trên.
+Giao diện (làm lại ở 1.2.16 theo góp ý Gemini Neon, composer làm lại ở 1.2.17): header gọn logo gradient + gateway + nút Cài đặt, hàng nút nhỏ Chat mới / Lịch sử / Undo / Checkpoint; **composer ghim đáy kiểu Cline/Copilot** — một thẻ liền mạch bo góc lớn: chip `@file`/lệnh tắt hiện ngay khi gõ (ẩn khi không có), ô nhập tự giãn theo nội dung, vạch ngăn mảnh, toolbar trong thẻ gồm nút **@** (đính kèm file/thư mục) + nút **/** (lệnh tắt) + pill **model chọn từ list gateway** / chế độ Agent/Chat/Plan / mức duyệt + nút gửi tròn **↑** (mờ khi chưa có chữ, đang chạy đổi thành **■** Dừng); thẻ tin nhắn full-width nền nổi nhẹ theo theme VS (palette suy từ màu nền tool window thật, đổi theme sáng/tối/blue là UI đổi theo), avatar vai trò Bạn/VibeLor; **code hiển thị dạng code block thật** (thẻ nền code, header ngôn ngữ + nút Sao chép, cuộn ngang riêng, tô màu từ khóa/chuỗi/số/chú thích), `code` nội dòng font mono nền code; thẻ tool/diff 1 dòng tóm tắt + thống kê `+thêm −bớt`, bấm **Xem diff / Chi tiết** mới bung; hộp duyệt thay đổi và hộp chọn phương án bấm chọn rõ ràng (phím 1–6, badge Khuyến nghị, tick *tự duyệt loại này từ nay*); dòng trạng thái chấm màu + token/% context; tự cuộn thông minh kèm nút nổi **↓ Xuống cuối** khi đang đọc lại phía trên.
 
 ## Chức năng
 

@@ -273,7 +273,7 @@ namespace VibeLor.VS2022
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <Grid>" +
-            "      <Border x:Name=\"hover\" CornerRadius=\"5\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "      <Border x:Name=\"hover\" CornerRadius=\"7\" Background=\"#808080\" Opacity=\"0\"/>" +
             "      <ContentPresenter Margin=\"{TemplateBinding Padding}\" HorizontalAlignment=\"{TemplateBinding HorizontalContentAlignment}\"" +
             "                        VerticalAlignment=\"Center\" RecognizesAccessKey=\"True\"/>" +
             "    </Grid>" +
@@ -353,7 +353,7 @@ namespace VibeLor.VS2022
         private static readonly ControlTemplate TextBoxTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"TextBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
             "                  VerticalAlignment=\"{TemplateBinding VerticalContentAlignment}\"/>" +
             "  </Border>" +
@@ -368,7 +368,7 @@ namespace VibeLor.VS2022
         private static readonly ControlTemplate PasswordBoxTemplate = (ControlTemplate)XamlReader.Parse(
             "<ControlTemplate TargetType=\"PasswordBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"8\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
             "                  VerticalAlignment=\"{TemplateBinding VerticalContentAlignment}\"/>" +
             "  </Border>" +
@@ -429,13 +429,13 @@ namespace VibeLor.VS2022
             "        <ControlTemplate TargetType=\"ToggleButton\">" +
             "          <Border x:Name=\"bd\" Background=\"{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}\"" +
             "                  BorderBrush=\"{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}\"" +
-            "                  BorderThickness=\"1\" CornerRadius=\"5\">" +
+            "                  BorderThickness=\"1\" CornerRadius=\"9\">" +
             "            <Grid>" +
             "              <Grid.ColumnDefinitions>" +
             "                <ColumnDefinition Width=\"*\"/>" +
             "                <ColumnDefinition Width=\"22\"/>" +
             "              </Grid.ColumnDefinitions>" +
-            "              <Border x:Name=\"hover\" Grid.ColumnSpan=\"2\" CornerRadius=\"4\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "              <Border x:Name=\"hover\" Grid.ColumnSpan=\"2\" CornerRadius=\"8\" Background=\"#808080\" Opacity=\"0\"/>" +
             "              <Path Grid.Column=\"1\" Data=\"M 0 0 L 4 4 L 8 0 Z\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"" +
             "                    Fill=\"{Binding Foreground, RelativeSource={RelativeSource AncestorType=ComboBox}}\" Opacity=\"0.75\"/>" +
             "            </Grid>" +
@@ -457,7 +457,7 @@ namespace VibeLor.VS2022
             "           AllowsTransparency=\"True\" Focusable=\"False\" PopupAnimation=\"Fade\">" +
             "      <Border MinWidth=\"{TemplateBinding ActualWidth}\" MaxHeight=\"340\" Margin=\"0,2,0,0\"" +
             "              Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
-            "              BorderThickness=\"1\" CornerRadius=\"6\">" +
+            "              BorderThickness=\"1\" CornerRadius=\"10\">" +
             "        <ScrollViewer VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">" +
             "          <ItemsPresenter KeyboardNavigation.DirectionalNavigation=\"Contained\"/>" +
             "        </ScrollViewer>" +

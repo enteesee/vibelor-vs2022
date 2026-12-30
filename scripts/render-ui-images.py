@@ -112,7 +112,7 @@ def button(c, x, y, label, primary=False, danger=False, ghost=False, pad=12, dis
 
 
 def combo(c, x, y, label, w=84):
-    c.rr(x, y, w, 26, 6, fill=c.t["input"], outline=c.t["border"])
+    c.rr(x, y, w, 26, 9, fill=c.t["input"], outline=c.t["border"])
     c.text(x + 8, y + 5, label, 12)
     c.text(x + w - 16, y + 6, "▾", 10.5, c.t["muted"], glyph=True)
     return w
@@ -154,24 +154,62 @@ def header(c, w, caption, token=True):
     return 86
 
 
-def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="Token 8.420 · ~3% context"):
-    card(c, 12, y, w - 24, 104, radius=14)
+def mention_chip(c, x, y, label):
+    w = c.tw(label, 11, mono=True) + 16
+    c.rr(x, y, w, 20, 9, fill=blend(ACCENT, c.t["card"], 0.16))
+    c.text(x + 8, y + 4, label, 11, ACCENT, mono=True)
+    return w
+
+
+def composer(c, x, y, w, typed="", chips=()):
+    """Composer 1.2.17: một thẻ liền mạch — chip @file/lệnh (khi có) → ô nhập
+    → vạch ngăn → toolbar @ / + pill model/chế độ/duyệt + nút gửi tròn ↑."""
+    top = y + 12
+    if chips:
+        cx = x + 12
+        for chip in chips:
+            cx += mention_chip(c, cx, top, chip) + 6
+        top += 27
+    text_y = top
     if typed:
-        c.wrap(24, y + 12, typed, w - 70, 12.5)
+        c.wrap(x + 14, text_y, typed, w - 28, 13)
     else:
-        c.text(24, y + 12, "Nhập yêu cầu…  (@file đính kèm · /fix /test /comment)",
-               12.5, c.t["muted"])
-    combo(c, 24, y + 48, "qwen3.8-flash", 150)
-    combo(c, 182, y + 48, "Agent", 76)
-    combo(c, 266, y + 48, "Ask", 84)
-    bw = c.tw("Gửi", 12.5, semi=True) + 32
-    button(c, w - 24 - bw, y + 46, "Gửi", primary=True, pad=16, disabled=(not typed))
-    c.text(24, y + 82, "Enter gửi · Shift+Enter xuống dòng · bôi đen code chuột phải > VibeLor",
-           10.5, c.t["muted"])
-    c.d.ellipse([14 * S, (y + 116) * S, 22 * S, (y + 124) * S], fill=dot)
-    c.text(28, y + 112, status, 11.5, c.t["muted"])
+        c.text(x + 14, text_y, "Mô tả việc cần làm, hoặc hỏi VibeLor…",
+               13, c.t["muted"])
+    div_y = text_y + 40
+    c.d.line([(x + 12) * S, div_y * S, (x + w - 12) * S, div_y * S],
+             fill=blend(c.t["border"], c.t["card"], 0.55), width=S)
+    bar_y = div_y + 8
+    # nút nhanh @ và / (ghost, chữ mờ)
+    for i, glyph in enumerate(("@", "/")):
+        gx = x + 8 + i * 30
+        gw = c.tw(glyph, 14, semi=True)
+        c.text(gx + (28 - gw) / 2, bar_y + 3, glyph, 14, c.t["muted"], semi=True)
+    px = x + 70
+    px += combo(c, px, bar_y + 3, "qwen3.8-flash", 132) + 6
+    px += combo(c, px, bar_y + 3, "Agent", 70) + 6
+    combo(c, px, bar_y + 3, "Ask", 84)
+    # nút gửi tròn ↑ (mờ khi chưa có chữ)
+    sx = x + w - 12 - 34
+    fill = blend(ACCENT2, ACCENT, 0.45) if typed else blend(ACCENT, c.t["card"], 0.42)
+    c.rr(sx, bar_y, 34, 34, 8, fill=fill)
+    aw = c.tw("↑", 16, semi=True)
+    c.text(sx + (34 - aw) / 2, bar_y + 5, "↑", 16,
+           WHITE if typed else blend(WHITE, fill, 0.7), semi=True, glyph=True)
+    return (bar_y + 34 + 8) - y
+
+
+def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="Token 8.420 · ~3% context",
+               chips=()):
+    # chiều cao thẻ: chip (27) + chữ (34) + ngăn/toolbar (50) + đệm
+    card_h = 12 + (27 if chips else 0) + 40 + 8 + 34 + 8
+    card(c, 10, y, w - 20, card_h, radius=16)
+    composer(c, 10, y, w - 20, typed=typed, chips=chips)
+    sy = y + card_h + 8
+    c.d.ellipse([14 * S, (sy + 4) * S, 22 * S, (sy + 12) * S], fill=dot)
+    c.text(28, sy, status, 11.5, c.t["muted"])
     if token:
-        c.text(w - 14 - c.tw(token, 11), y + 112, token, 11, c.t["muted"])
+        c.text(w - 14 - c.tw(token, 11), sy, token, 11, c.t["muted"])
 
 
 # ---------------- Chat tối: yêu cầu / trả lời+code / hành động ----------------
@@ -194,7 +232,7 @@ def action_card(c, w, y, label, tool, state, state_color, detail=None, stats=Non
 
 
 def chat_dark():
-    w, h = 540, 770
+    w, h = 540, 800
     c = Canvas(w, h, DARK)
     y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 2
     card(c, 12, y, w - 24, 74, fill=blend(ACCENT, DARK["bg"], 0.16),
@@ -224,8 +262,10 @@ def chat_dark():
                     "Xem diff", ("+6", "-2"))
     y = action_card(c, w, y, "Build", "build_solution", "Đang chạy…", ACCENT,
                     "MSBuild VS2022")
-    input_area(c, w, h - 118, status="Build…  •  42s  •  model đang phản hồi",
-               dot=ACCENT)
+    input_area(c, w, h - 158, status="Build…  •  42s  •  model đang phản hồi",
+               dot=ACCENT,
+               typed="Xong build thì rà lại @Forms/ReportForm.cs giúp tôi",
+               chips=("@Forms/ReportForm.cs",))
     c.save("chat-dark.png")
 
 
@@ -264,8 +304,30 @@ def chat_light():
         iy += 24
     c.text(252, y + 10, "Chuột phải chỉ 1 dòng VibeLor,", 12, c.t["muted"])
     c.text(252, y + 30, "hover xổ đủ tính năng.", 12, c.t["muted"])
-    input_area(c, w, h - 118, status="Sẵn sàng.")
+    input_area(c, w, h - 128, status="Sẵn sàng.")
     c.save("chat-light.png")
+
+
+# ---------------- Demo riêng form nhập prompt (composer) ----------------
+def composer_demo():
+    w, h = 560, 400
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Form nhập prompt — composer mới", 15, semi=True)
+    c.text(54, 34, "Một thẻ liền mạch · chip ngữ cảnh · toolbar trong thẻ · nút gửi tròn",
+           11.5, c.t["muted"])
+    c.text(16, 66, "Chưa gõ gì (nút gửi mờ):", 12, c.t["muted"], semi=True)
+    card(c, 16, 88, w - 32, 102, radius=16)
+    composer(c, 16, 88, w - 32)
+    c.text(16, 206, "Đang gõ, có @file + lệnh tắt (chip hiện, nút gửi sáng):",
+           12, c.t["muted"], semi=True)
+    card(c, 16, 228, w - 32, 129, radius=16)
+    composer(c, 16, 228, w - 32,
+             typed="/fix lỗi null khi bấm xuất Excel ở @Forms/ReportForm.cs",
+             chips=("/fix", "@Forms/ReportForm.cs"))
+    c.text(16, 372, "Enter gửi · Shift+Enter xuống dòng · @ đính kèm · / lệnh tắt",
+           11.5, c.t["muted"])
+    c.save("composer-demo.png")
 
 
 # ---------------- Settings tối: preset + list model + pill duyệt ----------------
@@ -446,6 +508,7 @@ def choice_dark():
 
 chat_dark()
 chat_light()
+composer_demo()
 settings_dark()
 approval_dark()
 choice_dark()
