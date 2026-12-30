@@ -111,10 +111,10 @@ def button(c, x, y, label, primary=False, danger=False, ghost=False, pad=12, dis
     return w
 
 
-def combo(c, x, y, label, w=84):
-    c.rr(x, y, w, 26, 9, fill=c.t["input"], outline=c.t["border"])
-    c.text(x + 8, y + 5, label, 12)
-    c.text(x + w - 16, y + 6, "▾", 10.5, c.t["muted"], glyph=True)
+def combo(c, x, y, label, w=84, h=26):
+    c.rr(x, y, w, h, 9, fill=c.t["input"], outline=c.t["border"])
+    c.text(x + 8, y + h / 2 - 8, label, 12)
+    c.text(x + w - 16, y + h / 2 - 7, "▾", 10.5, c.t["muted"], glyph=True)
     return w
 
 
@@ -161,9 +161,11 @@ def mention_chip(c, x, y, label):
     return w
 
 
-def composer(c, x, y, w, typed="", chips=()):
-    """Composer 1.2.17: một thẻ liền mạch — chip @file/lệnh (khi có) → ô nhập
-    → vạch ngăn → toolbar @ / + pill model/chế độ/duyệt + nút gửi tròn ↑."""
+def composer(c, x, y, w, typed="", chips=(), running=False):
+    """Composer: một thẻ liền mạch — chip @file/lệnh (khi có) → ô nhập
+    → vạch ngăn → toolbar @ / + pill model/chế độ/duyệt + nút Gửi/Dừng tròn.
+    Cả hàng toolbar cao 32, nút tròn 32 căn thẳng hàng, icon vector trùng tâm
+    (1.2.18 sửa nút 34 bo 8 lệch hàng ở 1.2.17). Đang xử lý: cùng ô đổi Dừng."""
     top = y + 12
     if chips:
         cx = x + 12
@@ -180,29 +182,38 @@ def composer(c, x, y, w, typed="", chips=()):
     c.d.line([(x + 12) * S, div_y * S, (x + w - 12) * S, div_y * S],
              fill=blend(c.t["border"], c.t["card"], 0.55), width=S)
     bar_y = div_y + 8
-    # nút nhanh @ và / (ghost, chữ mờ)
+    # nút nhanh @ và / (ghost, chữ mờ) — cao 32 thẳng hàng toolbar
     for i, glyph in enumerate(("@", "/")):
         gx = x + 8 + i * 30
         gw = c.tw(glyph, 14, semi=True)
-        c.text(gx + (28 - gw) / 2, bar_y + 3, glyph, 14, c.t["muted"], semi=True)
+        c.text(gx + (28 - gw) / 2, bar_y + 6, glyph, 14, c.t["muted"], semi=True)
     px = x + 70
-    px += combo(c, px, bar_y + 3, "qwen3.8-flash", 132) + 6
-    px += combo(c, px, bar_y + 3, "Agent", 70) + 6
-    combo(c, px, bar_y + 3, "Ask", 84)
-    # nút gửi tròn ↑ (mờ khi chưa có chữ)
-    sx = x + w - 12 - 34
-    fill = blend(ACCENT2, ACCENT, 0.45) if typed else blend(ACCENT, c.t["card"], 0.42)
-    c.rr(sx, bar_y, 34, 34, 8, fill=fill)
-    aw = c.tw("↑", 16, semi=True)
-    c.text(sx + (34 - aw) / 2, bar_y + 5, "↑", 16,
-           WHITE if typed else blend(WHITE, fill, 0.7), semi=True, glyph=True)
-    return (bar_y + 34 + 8) - y
+    px += combo(c, px, bar_y, "qwen3.8-flash", 132, h=32) + 6
+    px += combo(c, px, bar_y, "Agent", 70, h=32) + 6
+    combo(c, px, bar_y, "Ask", 84, h=32)
+    # nút Gửi/Dừng tròn 32, cùng ô: đang xử lý đổi ô vuông Dừng tại chỗ
+    sx = x + w - 12 - 32
+    cx, cy = sx + 16, bar_y + 16
+    if running:
+        c.d.ellipse([sx * S, bar_y * S, (sx + 32) * S, (bar_y + 32) * S],
+                    fill=c.t["input"], outline=DANGER, width=S)
+        c.rr(cx - 5, cy - 5, 10, 10, 2, fill=DANGER)
+    else:
+        fill = blend(ACCENT2, ACCENT, 0.45) if typed else blend(ACCENT, c.t["card"], 0.42)
+        c.d.ellipse([sx * S, bar_y * S, (sx + 32) * S, (bar_y + 32) * S], fill=fill)
+        fg = WHITE if typed else blend(WHITE, fill, 0.7)
+        # mũi tên vector trùng tâm nút (không glyph chữ lệch metric font)
+        c.d.line([(cx * S, (cy + 5.5) * S), (cx * S, (cy - 5.5) * S)],
+                 fill=fg, width=int(1.9 * S))
+        c.d.line([((cx - 5) * S, (cy - 0.5) * S), (cx * S, (cy - 5.5) * S),
+                  ((cx + 5) * S, (cy - 0.5) * S)], fill=fg, width=int(1.9 * S), joint="curve")
+    return (bar_y + 32 + 8) - y
 
 
 def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="Token 8.420 · ~3% context",
                chips=()):
     # chiều cao thẻ: chip (27) + chữ (34) + ngăn/toolbar (50) + đệm
-    card_h = 12 + (27 if chips else 0) + 40 + 8 + 34 + 8
+    card_h = 12 + (27 if chips else 0) + 40 + 8 + 32 + 8
     card(c, 10, y, w - 20, card_h, radius=16)
     composer(c, 10, y, w - 20, typed=typed, chips=chips)
     sy = y + card_h + 8
@@ -310,7 +321,7 @@ def chat_light():
 
 # ---------------- Demo riêng form nhập prompt (composer) ----------------
 def composer_demo():
-    w, h = 560, 400
+    w, h = 560, 545
     c = Canvas(w, h, DARK)
     logo(c, 16, 14)
     c.text(54, 12, "Form nhập prompt — composer mới", 15, semi=True)
@@ -325,7 +336,11 @@ def composer_demo():
     composer(c, 16, 228, w - 32,
              typed="/fix lỗi null khi bấm xuất Excel ở @Forms/ReportForm.cs",
              chips=("/fix", "@Forms/ReportForm.cs"))
-    c.text(16, 372, "Enter gửi · Shift+Enter xuống dòng · @ đính kèm · / lệnh tắt",
+    c.text(16, 373, "Đang xử lý (cùng ô đổi nút Dừng, Cài đặt/Lịch sử vẫn mở được):",
+           12, c.t["muted"], semi=True)
+    card(c, 16, 395, w - 32, 102, radius=16)
+    composer(c, 16, 395, w - 32, running=True)
+    c.text(16, 512, "Enter gửi · Shift+Enter xuống dòng · @ đính kèm · / lệnh tắt",
            11.5, c.t["muted"])
     c.save("composer-demo.png")
 

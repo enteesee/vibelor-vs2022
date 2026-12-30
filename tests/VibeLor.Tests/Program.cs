@@ -497,6 +497,21 @@ class Program
         {
             try { Directory.Delete(root, true); } catch { }
         }
+            // Cài đặt sửa giữa lượt chạy: draft/clone không đụng settings đang chạy,
+            // chỉ khi CopyFrom (lượt kết thúc) mới áp — Cài đặt/Lịch sử không khóa khi xử lý
+            var liveSettings = new AiSettings { BaseUrl = "https://gw-old/v1", Model = "model-cu" };
+            liveSettings.CachedModels.Add("model-cu");
+            var draftSettings = liveSettings.Clone();
+            draftSettings.BaseUrl = "https://gw-new/v1";
+            draftSettings.Model = "model-moi";
+            draftSettings.CachedModels.Add("model-moi");
+            Check("settings-draft-isolated", liveSettings.Model == "model-cu" &&
+                liveSettings.BaseUrl == "https://gw-old/v1" && liveSettings.CachedModels.Count == 1);
+            liveSettings.CopyFrom(draftSettings);
+            Check("settings-pending-applied", liveSettings.Model == "model-moi" &&
+                liveSettings.BaseUrl == "https://gw-new/v1" && liveSettings.CachedModels.Count == 2);
+            draftSettings.CachedModels.Add("them-sau");
+            Check("settings-copyfrom-detached", liveSettings.CachedModels.Count == 2);
         Console.WriteLine("TOTAL " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }

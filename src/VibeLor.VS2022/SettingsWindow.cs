@@ -17,6 +17,11 @@ namespace VibeLor.VS2022
     {
         private readonly AiSettings _s;
         private readonly Storage _storage;
+        // Agent đang chạy: lưu draft xuống đĩa nhưng KHÔNG áp vào settings đang
+        // chạy giữa lượt (đổi model/gateway/duyệt giữa chừng làm lượt hiện tại
+        // nhảy cấu hình). ChatControl giữ SavedDraft, áp khi lượt kết thúc.
+        private readonly bool _deferLiveApply;
+        public AiSettings SavedDraft { get; private set; }
         private TextBox _baseUrl, _model, _proxyUrl, _extraHeaders, _skillsFolder;
         private TextBox _apiKeyVisible;
         private PasswordBox _apiKey;
@@ -44,10 +49,11 @@ namespace VibeLor.VS2022
         private bool _syncingPreset;
         private Button[] _approvalPills;
 
-        public SettingsWindow(AiSettings settings, Storage storage)
+        public SettingsWindow(AiSettings settings, Storage storage, bool deferLiveApply = false)
         {
             _s = settings;
             _storage = storage;
+            _deferLiveApply = deferLiveApply;
             _testedResolvedBaseUrl = settings.ResolvedBaseUrl ?? "";
             Title = "VibeLor — Cài đặt";
             var work = SystemParameters.WorkArea;
@@ -687,6 +693,8 @@ namespace VibeLor.VS2022
             _s.SkillsFolder = draft.SkillsFolder;
             _s.CachedModels = draft.CachedModels;
             _s.CachedModelsBaseUrl = draft.CachedModelsBaseUrl;
+            // Mode/Language/InlineDebounceMs/TerminalTimeoutSeconds draft đã mang
+            // từ settings hiện tại nên không cần copy lại ở đây.
         }
 
         private bool ValidateInputs(out string error)
@@ -732,7 +740,8 @@ namespace VibeLor.VS2022
             {
                 var draft = BuildDraft();
                 _storage.SaveSettings(draft); // lưu bản draft trước, lỗi thì settings đang chạy không bị đổi nửa vời
-                CopyToLive(draft);
+                SavedDraft = draft;
+                if (!_deferLiveApply) CopyToLive(draft);
             }
             catch (Exception ex)
             {

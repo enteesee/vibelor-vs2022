@@ -321,6 +321,99 @@ namespace VibeLor.VS2022
             return b;
         }
 
+        // Nút tròn 32x32 cho Gửi/Dừng ở composer: template riêng bo góc 16 (tròn
+        // thật) thay vì dùng ButtonTemplate bo 8 — bản 1.2.17 nút 34x34 bo 8 trông
+        // vuông vức, cao hơn hàng pill 30px nên lệch hàng (user chê 30/12/2026).
+        // Icon vẽ bằng Path/Rectangle vector căn giữa tuyệt đối, không dùng glyph
+        // chữ ↑/■ vì metric font làm mũi tên lệch tâm dù đã đệm padding bù.
+        private static readonly ControlTemplate CircleButtonTemplate = (ControlTemplate)XamlReader.Parse(
+            "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
+            "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
+            "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"16\" SnapsToDevicePixels=\"True\">" +
+            "    <Grid>" +
+            "      <Border x:Name=\"hover\" CornerRadius=\"15\" Background=\"#808080\" Opacity=\"0\"/>" +
+            "      <ContentPresenter HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"/>" +
+            "    </Grid>" +
+            "  </Border>" +
+            "  <ControlTemplate.Triggers>" +
+            "    <Trigger Property=\"IsMouseOver\" Value=\"True\">" +
+            "      <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.16\"/></Trigger>" +
+            "    <Trigger Property=\"IsPressed\" Value=\"True\">" +
+            "      <Setter TargetName=\"hover\" Property=\"Background\" Value=\"#000000\"/>" +
+            "      <Setter TargetName=\"hover\" Property=\"Opacity\" Value=\"0.20\"/></Trigger>" +
+            "    <Trigger Property=\"IsKeyboardFocused\" Value=\"True\">" +
+            "      <Setter TargetName=\"bd\" Property=\"BorderBrush\" Value=\"#2B72E6\"/></Trigger>" +
+            "    <Trigger Property=\"IsEnabled\" Value=\"False\">" +
+            "      <Setter TargetName=\"bd\" Property=\"Opacity\" Value=\"0.42\"/></Trigger>" +
+            "  </ControlTemplate.Triggers>" +
+            "</ControlTemplate>");
+
+        /// <summary>Nút tròn 32x32 chứa icon vector (Gửi/Dừng). Hai nút dùng chung
+        /// một ô Grid ở composer nên khi đang xử lý đổi Gửi → Dừng không nhảy vị trí.</summary>
+        public static Button CircleIconButton(UIElement icon, bool primary = false)
+        {
+            var b = new Button
+            {
+                Content = icon,
+                Template = CircleButtonTemplate,
+                Width = 32,
+                Height = 32,
+                Padding = new Thickness(0),
+                Margin = new Thickness(0),
+                Cursor = Cursors.Hand,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            if (primary)
+            {
+                b.Background = AccentGradient;
+                b.BorderBrush = AccentDark;
+            }
+            else
+            {
+                b.Background = SurfaceAltBrush;
+                b.BorderBrush = BorderSoftBrush;
+            }
+            return b;
+        }
+
+        /// <summary>Mũi tên gửi vẽ vector, tâm icon trùng tâm nút tròn.</summary>
+        public static Path SendArrowIcon()
+        {
+            return new Path
+            {
+                Data = Geometry.Parse("M8,13.5 L8,2.5 M3,7.5 L8,2.5 L13,7.5"),
+                Stroke = Brushes.White,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.None,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
+        /// <summary>Ô vuông dừng vẽ vector, tâm icon trùng tâm nút tròn.</summary>
+        public static Rectangle StopSquareIcon()
+        {
+            return new Rectangle
+            {
+                Width = 10,
+                Height = 10,
+                RadiusX = 2,
+                RadiusY = 2,
+                Fill = Danger,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+        }
+
         /// <summary>Nút chữ không viền cho header (Lịch sử / Checkpoint / Undo / Chat mới / Cài đặt).</summary>
         public static Button GhostButton(string text)
         {

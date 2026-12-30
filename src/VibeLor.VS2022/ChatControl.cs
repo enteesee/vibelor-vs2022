@@ -25,6 +25,7 @@ namespace VibeLor.VS2022
         private VsHost _host;
         private Agent _agent;
         private CancellationTokenSource _cts;
+        private AiSettings _pendingSettings; // cài đặt lưu giữa lượt chạy, áp khi lượt kết thúc
         private int _activeRunId;
         private string _sessionId;
         private bool _autoScroll = true;
@@ -260,12 +261,14 @@ namespace VibeLor.VS2022
             var quickButtons = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
+                // Neo đáy: khi pill xuống hàng ở khung hẹp, @ / vẫn thẳng hàng
+                // với hàng pill cuối và nút Gửi/Dừng ở góc phải.
+                VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 4, 0)
             };
             var mentionBtn = Theme.GhostButton("@");
             mentionBtn.Width = 28;
-            mentionBtn.Height = 28;
+            mentionBtn.Height = 32;
             mentionBtn.Padding = new Thickness(0);
             mentionBtn.Margin = new Thickness(0, 0, 2, 0);
             mentionBtn.FontSize = 14;
@@ -276,7 +279,7 @@ namespace VibeLor.VS2022
             quickButtons.Children.Add(mentionBtn);
             var slashBtn = Theme.GhostButton("/");
             slashBtn.Width = 28;
-            slashBtn.Height = 28;
+            slashBtn.Height = 32;
             slashBtn.Padding = new Thickness(0);
             slashBtn.Margin = new Thickness(0);
             slashBtn.FontSize = 14;
@@ -292,7 +295,8 @@ namespace VibeLor.VS2022
             _modelCombo = Theme.Combo(118);
             _modelCombo.MaxWidth = 190;
             _modelCombo.FontSize = 11.5;
-            _modelCombo.Margin = new Thickness(0, 2, 6, 2);
+            _modelCombo.Height = 32;
+            _modelCombo.Margin = new Thickness(0, 0, 6, 0);
             _modelCombo.ToolTip = "Chọn model từ danh sách gateway trả về (bấm để xổ list; đổi model áp dụng ngay lượt sau)";
             _modelCombo.SelectionChanged += OnModelComboSelectionChanged;
             _modelCombo.DropDownOpened += (s, e) =>
@@ -307,7 +311,8 @@ namespace VibeLor.VS2022
             _modeCombo = Theme.Combo(new[] { "Agent", "Chat", "Plan" },
                 _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0, 70);
             _modeCombo.FontSize = 11.5;
-            _modeCombo.Margin = new Thickness(0, 2, 6, 2);
+            _modeCombo.Height = 32;
+            _modeCombo.Margin = new Thickness(0, 0, 6, 0);
             _modeCombo.ToolTip = "Agent: tự sửa/build/test. Chat: hỏi đáp. Plan: chỉ lập kế hoạch.";
             _modeCombo.SelectionChanged += (s, e) =>
             {
@@ -321,7 +326,8 @@ namespace VibeLor.VS2022
             _approvalCombo = Theme.Combo(new[] { "Ask", "AutoEdit", "FullAuto", "Custom" },
                 Math.Max(0, Math.Min(3, (int)_settings.Approval)), 84);
             _approvalCombo.FontSize = 11.5;
-            _approvalCombo.Margin = new Thickness(0, 2, 6, 2);
+            _approvalCombo.Height = 32;
+            _approvalCombo.Margin = new Thickness(0, 0, 6, 0);
             _approvalCombo.ToolTip = "Duyệt thay đổi — Ask: hỏi trước mọi thay đổi. AutoEdit: tự sửa/tạo file. FullAuto: tự làm hết. Custom: tick từng loại trong Cài đặt.";
             _approvalCombo.SelectionChanged += (s, e) =>
             {
@@ -333,28 +339,21 @@ namespace VibeLor.VS2022
             Grid.SetColumn(pickers, 1);
             composerBar.Children.Add(pickers);
 
-            // Nút gửi tròn kiểu Copilot/Cline: mũi tên lên, mờ khi chưa có chữ
-            // (template tự hạ opacity khi disabled), đang chạy đổi thành ■ Dừng.
+            // Nút Gửi/Dừng tròn 32x32, thẳng hàng tuyệt đối với hàng pill 32px
+            // (bản 1.2.17 nút 34x34 bo góc 8 + glyph ↑ lệch tâm trông ngượng/lệch).
+            // Hai nút chồng cùng một ô: đang xử lý đổi Gửi → Dừng tại chỗ,
+            // không nhảy vị trí, không đổi kích thước hàng toolbar.
             var actionButtons = new Grid
             {
-                VerticalAlignment = VerticalAlignment.Center,
+                Width = 32,
+                Height = 32,
+                VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(6, 0, 0, 0)
             };
-            _sendBtn = Theme.Button("↑", true);
-            _sendBtn.Width = 34;
-            _sendBtn.Height = 34;
-            _sendBtn.Margin = new Thickness(0);
-            _sendBtn.Padding = new Thickness(0, 0, 0, 2);
-            _sendBtn.FontSize = 16;
+            _sendBtn = Theme.CircleIconButton(Theme.SendArrowIcon(), true);
             _sendBtn.ToolTip = "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng";
             _sendBtn.Click += OnSendClick;
-            _stopBtn = Theme.Button("■");
-            _stopBtn.Width = 34;
-            _stopBtn.Height = 34;
-            _stopBtn.Margin = new Thickness(0);
-            _stopBtn.Padding = new Thickness(0, 0, 0, 1);
-            _stopBtn.FontSize = 11;
-            _stopBtn.Foreground = Theme.Danger;
+            _stopBtn = Theme.CircleIconButton(Theme.StopSquareIcon());
             _stopBtn.BorderBrush = Theme.Danger;
             _stopBtn.Visibility = Visibility.Collapsed;
             _stopBtn.ToolTip = "Dừng agent đang chạy";
@@ -526,10 +525,12 @@ namespace VibeLor.VS2022
             _sendBtn.IsEnabled = !running && !string.IsNullOrWhiteSpace(_input.Text);
             _undoBtn.IsEnabled = !running;
             _checkpointBtn.IsEnabled = !running;
-            // Khóa mọi thứ đổi trạng thái giữa lượt chạy: mode/duyệt/settings/lịch sử/chat mới
-            if (_historyBtn != null) _historyBtn.IsEnabled = !running;
+            // Cài đặt + Lịch sử KHÔNG khóa khi đang xử lý (user chốt 30/12/2026):
+            // xem/sửa cài đặt thoải mái (lưu giữa lượt thì áp từ lượt sau), xem
+            // lịch sử thoải mái (mở phiên khác mới hỏi dừng lượt hiện tại).
+            if (_historyBtn != null) _historyBtn.IsEnabled = true;
+            if (_settingsBtn != null) _settingsBtn.IsEnabled = true;
             if (_newBtn != null) _newBtn.IsEnabled = !running;
-            if (_settingsBtn != null) _settingsBtn.IsEnabled = !running;
             if (_modeCombo != null) _modeCombo.IsEnabled = !running;
             if (_approvalCombo != null) _approvalCombo.IsEnabled = !running;
             if (_modelCombo != null) _modelCombo.IsEnabled = !running;
@@ -696,12 +697,11 @@ namespace VibeLor.VS2022
 
         public void OpenSettings()
         {
-            if (_cts != null)
-            {
-                AddSystemCard("Agent đang chạy — bấm Dừng trước khi đổi cài đặt.");
-                return;
-            }
-            var dlg = new SettingsWindow(_settings, _storage);
+            // Đang xử lý vẫn mở Cài đặt được (user chốt 30/12/2026): sửa + lưu
+            // thoải mái, nhưng áp dụng từ lượt tiếp theo — lượt đang chạy giữ
+            // nguyên model/gateway/quyền duyệt cũ, không nhảy cấu hình giữa chừng.
+            bool running = _cts != null;
+            var dlg = new SettingsWindow(_settings, _storage, running);
             var owner = Window.GetWindow(this);
             if (owner != null)
             {
@@ -710,23 +710,53 @@ namespace VibeLor.VS2022
             }
             bool? saved = dlg.ShowDialog();
             if (saved != true) return;
-            // Tạo lại agent để ApiClient/resolved endpoint cũ không còn dùng; giữ lịch sử + token.
+            if (running)
+            {
+                _pendingSettings = dlg.SavedDraft;
+                AddSystemCard("Đã lưu cài đặt — áp dụng từ lượt tiếp theo, lượt đang chạy giữ nguyên cấu hình cũ.");
+                return;
+            }
+            RecreateAgentPreservingHistory();
+            SyncApprovalCombo();
+            RefreshModelCaption();
+            if (string.IsNullOrWhiteSpace(_settings.BaseUrl))
+                SetStatus("Chưa cấu hình Base URL.", Theme.Warning);
+            else
+                SetStatus("Model: " + _settings.Model + " · " + ApiClient.NormalizeBaseUrl(_settings.BaseUrl), Theme.Success);
+        }
+
+        /// <summary>Tạo lại agent để ApiClient/resolved endpoint cũ không còn dùng; giữ lịch sử + token.</summary>
+        private void RecreateAgentPreservingHistory()
+        {
             var history = new System.Collections.Generic.List<ChatMessage>(_agent.History);
             var usage = _agent.TotalUsage;
             _agent = NewAgent();
             _agent.History.AddRange(history);
             _agent.TotalUsage = usage;
+        }
+
+        private void SyncApprovalCombo()
+        {
+            if (_approvalCombo == null) return;
             _suppressToolbarSync = true;
             try
             {
                 _approvalCombo.SelectedIndex = Math.Max(0, Math.Min(3, (int)_settings.Approval));
             }
             finally { _suppressToolbarSync = false; }
+        }
+
+        /// <summary>Áp cài đặt đã lưu giữa lượt chạy, gọi khi lượt kết thúc.</summary>
+        private void ApplyPendingSettings()
+        {
+            if (_pendingSettings == null) return;
+            _settings.CopyFrom(_pendingSettings);
+            _pendingSettings = null;
+            RecreateAgentPreservingHistory();
+            SyncApprovalCombo();
             RefreshModelCaption();
-            if (string.IsNullOrWhiteSpace(_settings.BaseUrl))
-                SetStatus("Chưa cấu hình Base URL.", Theme.Warning);
-            else
-                SetStatus("Model: " + _settings.Model + " · " + ApiClient.NormalizeBaseUrl(_settings.BaseUrl), Theme.Success);
+            AddSystemCard("Cài đặt mới đã áp dụng: " + _settings.Model + " · " +
+                ApiClient.NormalizeBaseUrl(_settings.BaseUrl) + ".");
         }
 
         private void CancelActiveRun()
@@ -843,6 +873,7 @@ namespace VibeLor.VS2022
                 _renderTimer.Stop();
                 cts.Dispose();
                 if (_cts == cts) _cts = null;
+                ApplyPendingSettings();
                 if (runId == _activeRunId)
                 {
                     _sendBtn.Visibility = Visibility.Visible;
@@ -1591,12 +1622,11 @@ namespace VibeLor.VS2022
 
         private void ShowHistory()
         {
-            if (_cts != null)
-            {
-                AddSystemCard("Agent đang chạy — bấm Dừng trước khi mở lịch sử.");
-                return;
-            }
-            SaveSession(); // lưu phiên hiện tại trước, mở lịch sử không mất phiên đang dở
+            // Đang xử lý vẫn xem Lịch sử được (user chốt 30/12/2026). Chỉ khi
+            // thật sự mở phiên khác mới hỏi dừng lượt hiện tại (ở openSelected).
+            bool running = _cts != null;
+            if (!running)
+                SaveSession(); // lưu phiên hiện tại trước, mở lịch sử không mất phiên đang dở
             // SessionInfo là class lồng trong Storage (VibeLor.Core) — phải ghi đủ
             // Storage.SessionInfo, ghi trần là CS0246 chết build CI (1.2.7-1.2.14).
             System.Collections.Generic.List<Storage.SessionInfo> sessions;
@@ -1624,7 +1654,9 @@ namespace VibeLor.VS2022
             var title = Theme.SectionTitle("Lịch sử chat");
             DockPanel.SetDock(title, Dock.Top);
             root.Children.Add(title);
-            var hint = Theme.Hint("Nhấp đúp hoặc chọn rồi bấm Enter/Mở để mở lại phiên. Lịch sử chỉ lưu trên máy này.");
+            var hint = Theme.Hint(running
+                ? "Agent đang xử lý — xem lịch sử thoải mái; mở phiên khác sẽ hỏi dừng lượt hiện tại trước."
+                : "Nhấp đúp hoặc chọn rồi bấm Enter/Mở để mở lại phiên. Lịch sử chỉ lưu trên máy này.");
             DockPanel.SetDock(hint, Dock.Top);
             root.Children.Add(hint);
 
@@ -1666,6 +1698,16 @@ namespace VibeLor.VS2022
             {
                 int idx = list.SelectedIndex;
                 if (idx < 0 || idx >= sessions.Count) return;
+                if (_cts != null && MessageBox.Show(
+                        "Agent đang xử lý lượt hiện tại. Mở phiên này sẽ dừng lượt đó. Tiếp tục?",
+                        "VibeLor — Lịch sử chat", MessageBoxButton.OKCancel,
+                        MessageBoxImage.Warning) != MessageBoxResult.OK)
+                    return;
+                if (_cts != null)
+                {
+                    CancelActiveRun();
+                    SaveSession(); // giữ phiên đang dở vào lịch sử trước khi chuyển
+                }
                 var session = sessions[idx];
                 System.Collections.Generic.List<ChatMessage> loaded;
                 try { loaded = _storage.LoadSession(session.Id); }
