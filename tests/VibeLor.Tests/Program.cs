@@ -113,14 +113,44 @@ class Program
             var selNone = SkillLibrary.SelectWithMetadata("giải thích tổng quan giải pháp này", "");
             Check("skill-unmatched-core-only", selNone.Core.Count == 1 && selNone.Specialist == null,
                 selNone.Specialist != null ? selNone.Specialist.Id : "none");
-            Check("skill-catalog-metadata", selNone.Catalog.Count == 5 &&
-                PromptBuilder.EstimateTokens(SkillLibrary.FormatCatalog(selNone)) <= 220,
+            Check("skill-catalog-metadata", selNone.Catalog.Count == 7 &&
+                PromptBuilder.EstimateTokens(SkillLibrary.FormatCatalog(selNone)) <= 240,
                 "tokens=" + PromptBuilder.EstimateTokens(SkillLibrary.FormatCatalog(selNone)));
 
             var selCsharp = SkillLibrary.SelectWithMetadata("nâng cấp giao diện WPF XAML trên VS2022 net48", "");
             Check("skill-match-csharp", selCsharp.Specialist != null && selCsharp.Specialist.Id == "csharp-vs2022");
             var selVision = SkillLibrary.SelectWithMetadata("tính mm/px camera opencv detection defect", "");
             Check("skill-match-vision", selVision.Specialist != null && selVision.Specialist.Id == "ai-vision");
+            var selOnnx = SkillLibrary.SelectWithMetadata("tích hợp ONNX Runtime InferenceSession CUDA TensorRT letterbox NMS INT8", "");
+            Check("skill-match-onnxruntime", selOnnx.Specialist != null && selOnnx.Specialist.Id == "ai-vision" &&
+                selOnnx.Specialist.Body.Contains("InferenceSession") &&
+                selOnnx.Specialist.Body.Contains("Microsoft.ML.OnnxRuntime.Gpu") &&
+                selOnnx.Specialist.Body.Contains("DirectML") &&
+                selOnnx.Specialist.Body.Contains("OpenVINO") &&
+                selOnnx.Specialist.Body.Contains("calibration"),
+                selOnnx.Specialist != null ? selOnnx.Specialist.Id : "null");
+            var selOnnxNoAccent = SkillLibrary.SelectWithMetadata("toi uu model onnx bang directml openvino luong tu hoa", "");
+            Check("skill-match-onnx-no-accent", selOnnxNoAccent.Specialist != null && selOnnxNoAccent.Specialist.Id == "ai-vision");
+            var selVisionPro = SkillLibrary.SelectWithMetadata("tích hợp Cognex VisionPro QuickBuild CogToolBlock PatMax license", "");
+            Check("skill-match-visionpro", selVisionPro.Specialist != null && selVisionPro.Specialist.Id == "visionpro" &&
+                selVisionPro.Specialist.Body.Contains("CogJobManager") &&
+                selVisionPro.Specialist.Body.Contains("RunStatus") &&
+                selVisionPro.Specialist.Body.Contains("Shutdown") &&
+                selVisionPro.Specialist.Body.Contains("SelectedSpaceName") &&
+                selVisionPro.Specialist.Body.Contains("GetLicensedFeatures"),
+                selVisionPro.Specialist != null ? selVisionPro.Specialist.Id : "null");
+            var selVisionProOnly = SkillLibrary.SelectWithMetadata("VisionPro", "");
+            Check("skill-match-visionpro-only", selVisionProOnly.Specialist != null && selVisionProOnly.Specialist.Id == "visionpro");
+            var selUiWpf = SkillLibrary.SelectWithMetadata("thiết kế giao diện WPF MVVM layout theme DPI", "");
+            Check("skill-match-ui-design-wpf", selUiWpf.Specialist != null && selUiWpf.Specialist.Id == "ui-design" &&
+                selUiWpf.Specialist.Body.Contains("ResourceDictionary") &&
+                selUiWpf.Specialist.Body.Contains("virtualization") &&
+                selUiWpf.Specialist.Body.Contains("4.5:1"),
+                selUiWpf.Specialist != null ? selUiWpf.Specialist.Id : "null");
+            var selUiWinForms = SkillLibrary.SelectWithMetadata("design form WinForms DataGridView responsive", "");
+            Check("skill-match-ui-design-winforms", selUiWinForms.Specialist != null && selUiWinForms.Specialist.Id == "ui-design" &&
+                selUiWinForms.Specialist.Body.Contains("TableLayoutPanel") &&
+                selUiWinForms.Specialist.Body.Contains("AutoScaleMode"));
             var selReview = SkillLibrary.SelectWithMetadata("review code và viết unit test", "");
             Check("skill-match-review", selReview.Specialist != null && selReview.Specialist.Id == "refactor-test-review");
 
@@ -163,6 +193,28 @@ class Program
                         specialistsWithinBudget = false;
                 Check("bundled-skill-token-budget", coreTokens >= 550 && coreTokens <= 950 && specialistsWithinBudget,
                     "coreTokens=" + coreTokens);
+                var bundledVision = bundledAll.Find(x => x.Id == "ai-vision");
+                Check("bundled-ai-vision-onnx-knowledge", bundledVision != null &&
+                    bundledVision.Body.Contains("InputMetadata") &&
+                    bundledVision.Body.Contains("letterbox") &&
+                    bundledVision.Body.Contains("NMS") &&
+                    bundledVision.Body.Contains("OrtValue") &&
+                    bundledVision.Body.Contains("_CUDA/_Tensorrt/_DML/_OpenVINO"));
+                var bundledVisionPro = bundledAll.Find(x => x.Id == "visionpro");
+                Check("bundled-visionpro-knowledge", bundledVisionPro != null &&
+                    bundledVisionPro.Body.Contains("CogToolBlock") &&
+                    bundledVisionPro.Body.Contains("CogSerializer.LoadObjectFromFile") &&
+                    bundledVisionPro.Body.Contains("CogPMAlignTool") &&
+                    bundledVisionPro.Body.Contains("CogFixtureTool") &&
+                    bundledVisionPro.Body.Contains("CogAcqFifoTool") &&
+                    bundledVisionPro.Body.Contains("Blue Locate"));
+                var bundledUi = bundledAll.Find(x => x.Id == "ui-design");
+                Check("bundled-ui-design-knowledge", bundledUi != null &&
+                    bundledUi.Body.Contains("Grid") &&
+                    bundledUi.Body.Contains("TableLayoutPanel") &&
+                    bundledUi.Body.Contains("container recycling") &&
+                    bundledUi.Body.Contains("AcceptButton") &&
+                    bundledUi.Body.Contains("high-contrast"));
             }
 
             var selCustomFm = SkillLibrary.SelectWithMetadata("đọc thanh ghi modbus từ plc", userSkillsDir);

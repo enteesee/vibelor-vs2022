@@ -1,7 +1,7 @@
 ---
 id: refactor-test-review
 title: Refactor an toàn / Viết test / Review code
-description: Refactor giữ hành vi, viết unit test, review mức S0-S3
+description: Refactor, unit test, review S0-S3
 keywords: refactor, tối ưu, dọn, clean, đổi tên, rename, test, unit test, kiểm thử, coverage, review, đánh giá, kiểm tra code, audit
 ---
 # Refactor / Viết test / Review code

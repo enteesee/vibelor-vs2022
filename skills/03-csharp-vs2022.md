@@ -1,7 +1,7 @@
 ---
 id: csharp-vs2022
 title: C# / .NET / Visual Studio 2022
-description: C#/.NET/WPF/VS2022 đúng framework & UI thread
+description: C#/.NET/WPF/VS2022, UI thread
 keywords: c#, csharp, .net, net48, netstandard, wpf, winforms, asp.net, xaml, nuget, visual studio, vs2022, vsix, vsct, msbuild, dispatcher
 ---
 # C# / .NET / Visual Studio 2022

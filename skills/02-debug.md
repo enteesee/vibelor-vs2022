@@ -1,7 +1,7 @@
 ---
 id: debug
 title: Debug lỗi nguyên nhân gốc
-description: Điều tra crash/exception/lỗi build-runtime, sửa tối thiểu tại gốc
+description: Debug crash/exception/build-runtime tại gốc
 keywords: lỗi, bug, error, exception, crash, không chạy, fix, sửa lỗi, debug, treo, deadlock, null, stack trace, cs0
 ---
 # Debug — Nguyên nhân gốc, không sửa mò

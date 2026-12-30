@@ -211,6 +211,35 @@ jobs:
           if ($settingsUi -notmatch '_autoGit') {
             throw "SettingsWindow.cs mat tick auto-approve Git"
           }
+          # AI Vision + ONNX Runtime (1.2.24): skill dong kem + ban built-in
+          # phai giu kien thuc EP/pre-post/quantize, mat la model yeu lai doan.
+          $visionSkill = Get-Content skills/04-ai-vision.md -Raw
+          foreach ($need in @('InferenceSession','InputMetadata','letterbox','NMS','calibration','OrtValue','_CUDA/_Tensorrt/_DML/_OpenVINO','Microsoft.ML.OnnxRuntime.Gpu')) {
+            if ($visionSkill -notmatch [regex]::Escape($need)) {
+              throw "skills/04-ai-vision.md mat kien thuc ONNX Runtime '$need'"
+            }
+          }
+          if ($skills -notmatch 'onnxruntime' -or $skills -notmatch 'Microsoft\.ML\.OnnxRuntime\.Gpu') {
+            throw "Skills.cs mat skill AI Vision + ONNX Runtime built-in"
+          }
+          # Cognex VisionPro + design WPF/WinForms (1.2.24): skill dong kem +
+          # ban built-in phai giu cac moc kien thuc, mat la model yeu lai doan.
+          $visionProSkill = Get-Content skills/07-cognex-visionpro.md -Raw
+          foreach ($need in @('CogJobManager','CogToolBlock','RunStatus','Shutdown','SelectedSpaceName','CogPMAlignTool','CogFixtureTool','CogAcqFifoTool','GetLicensedFeatures','Blue Locate')) {
+            if ($visionProSkill -notmatch [regex]::Escape($need)) {
+              throw "skills/07-cognex-visionpro.md mat kien thuc Cognex VisionPro '$need'"
+            }
+          }
+          $uiSkill = Get-Content skills/08-wpf-winforms-design.md -Raw
+          foreach ($need in @('ResourceDictionary','virtualization','container recycling','TableLayoutPanel','AutoScaleMode','AcceptButton','4.5:1','high-contrast')) {
+            if ($uiSkill -notmatch [regex]::Escape($need)) {
+              throw "skills/08-wpf-winforms-design.md mat kien thuc design WPF/WinForms '$need'"
+            }
+          }
+          if ($skills -notmatch 'visionpro' -or $skills -notmatch 'CogToolBlock' -or
+              $skills -notmatch 'ui-design' -or $skills -notmatch 'TableLayoutPanel') {
+            throw "Skills.cs mat skill Cognex VisionPro / design WPF-WinForms built-in"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
@@ -269,7 +298,9 @@ jobs:
             'VibeLor.VS2022.pkgdef',
             'VibeLor.Core.dll',
             'Newtonsoft.Json.dll',
-            'skills/00-core.md'
+            'skills/00-core.md',
+            'skills/07-cognex-visionpro.md',
+            'skills/08-wpf-winforms-design.md'
           )) {
             if ($entries -notcontains $required) {
               throw "VSIX thiếu '$required' — không release bản hỏng"

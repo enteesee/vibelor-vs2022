@@ -1,7 +1,7 @@
 ---
 id: checkpoint-context
 title: Checkpoint / Rules / Quản lý context
-description: Việc dài nhiều phiên, rules dự án & nén context
+description: Việc dài, rules, nén context
 keywords: checkpoint, rules, context, agents.md, khôi phục, undo, resume, tiếp tục, nhiều phiên, dài, giai đoạn, git
 ---
 # Checkpoint / Rules / Quản lý context (cho việc dài nhiều phiên)

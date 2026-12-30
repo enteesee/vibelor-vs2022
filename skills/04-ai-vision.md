@@ -1,28 +1,19 @@
 ---
 id: ai-vision
-title: AI Vision công nghiệp
-description: Camera/OpenCV/YOLO, quang học mm/px, chỉ số TP/FP/FN
-keywords: vision, camera, ảnh, opencv, opencvsharp, yolo, onnx, detection, segmentation, anomaly, kiểm tra lỗi, defect, unet, u-net, fov, calibration
+title: AI Vision công nghiệp + ONNX Runtime
+description: OpenCV/YOLO/ONNX Runtime, EP GPU, TP/FP/FN
+keywords: vision, camera, ảnh, opencv, opencvsharp, yolo, onnx, onnxruntime, ort, inference, inferencesession, execution provider, cuda, tensorrt, directml, openvino, detection, segmentation, classification, anomaly, ocr, kiểm tra lỗi, defect, unet, u-net, fov, calibration, letterbox, nms, int8, fp16, quantization, lượng tử hóa, tensor, nhận diện, phát hiện vật thể
 ---
-# AI Vision công nghiệp — Số liệu thật, không ước lượng miệng
+# AI Vision + ONNX Runtime — Số liệu thật
 
-## Quy trình bắt buộc
-1. **Chốt bài toán bằng số trước khi code**: kích thước lỗi nhỏ nhất (mm), chi phí lọt lỗi (FN) vs báo nhầm (FP), tốc độ dây chuyền/thời gian cho phép (ms), camera/ống kính/đèn/PC, số ảnh OK/NG thật. Thiếu mục quyết định thì hỏi.
-2. **Chọn hướng giải theo dữ liệu**: lỗi rõ hình học/màu/tương phản -> OpenCV cổ điển trước; lỗi đa dạng cần dữ liệu gán nhãn đủ -> classification/detection/segmentation/anomaly.
-3. **Tính quang học bằng công thức**:
-   - `mm_per_pixel = FOV_mm / pixel_chieu_tuong_ung` (ưu tiên đo vật chuẩn thật; lỗi tin cậy cần ≥3–5 px).
-   - `blur_pixel = toc_do_mm_s * phoi_sang_s / mm_per_pixel` (blur >1 px với lỗi nhỏ là hỏng).
-   - Số đầu vào chưa đo ghi `[GIẢ ĐỊNH]`.
-4. **Dữ liệu & đánh giá offline**: tách train/val/test theo lô/ca trước khi huấn luyện hoặc chỉnh ngưỡng; xem trực tiếp các ca FP/FN điển hình.
-5. **Tích hợp & nghiệm thu**: đọc code vision hiện có trước (OpenCvSharp/ONNX/SDK camera, x64/x86), chạy thử shadow trước khi điều khiển loại bỏ.
+## Quy trình
+1. **Chốt bằng số**: lỗi nhỏ nhất (mm), chi phí FN vs FP, latency cho phép (ms), camera/đèn/PC/GPU, ảnh OK/NG thật. Thiếu mục quyết định thì hỏi.
+2. **Chọn hướng**: lỗi rõ hình học/màu -> OpenCV trước; đa dạng + đủ nhãn -> classification/detection/segmentation/anomaly/OCR. `mm_per_pixel = FOV_mm / pixel` (lỗi tin cậy ≥3–5 px, đo vật chuẩn); `blur_px = tốc_độ_mm_s * phơi_sáng_s / mm_per_pixel` (>1 px với lỗi nhỏ là hỏng). Chưa đo: `[GIẢ ĐỊNH]`.
+3. **Dữ liệu**: tách train/val/test theo lô/ca trước khi huấn luyện/chỉnh ngưỡng; xem ca FP/FN. Cấm accuracy tổng trên tập 99% OK — báo Recall NG + FPR OK.
+4. **Hợp đồng ONNX**: đọc metadata thật (`InputMetadata`/`OutputMetadata`: tên, shape, dtype, dynamic axes, opset, labels), không đoán theo tên file. Tiền xử lý khớp lúc train: resize/letterbox+pad, BGR/RGB, NCHW/NHWC, `/255`, mean/std, FP32/FP16/INT8. Hậu xử lý: kiểm tra graph đã có sigmoid/softmax/NMS chưa; decode đúng layout (`[1,4+nc,N]` hay `[1,N,4+nc]`, cxcywh/xyxy), lọc conf, NMS theo lớp/IoU, gỡ letterbox (trừ pad, chia scale, clip); mask segmentation resize về ảnh gốc rồi threshold.
+5. **Export & parity**: `eval()`, input mẫu đúng shape/dtype, dynamic axes chỉ trục thật biến thiên (batch/H/W), opset không vượt ORT/EP đích. `onnx.checker` + so PyTorch vs ONNX Runtime cùng tiền xử lý (sai số + chỉ số task) trước simplify/quantize. INT8: CNN ưu tiên static + calibration set đại diện sản xuất; dynamic hợp transformer/RNN hơn; xong đo lại Recall/FPR + latency.
+6. **C# ONNX Runtime**: đúng 1 họ package theo EP, không trộn native khác version: CPU `Microsoft.ML.OnnxRuntime`, CUDA/TensorRT `Microsoft.ML.OnnxRuntime.Gpu` (+ native theo OS nếu bản đó yêu cầu), DirectML `Microsoft.ML.OnnxRuntime.DirectML`, OpenVINO `Intel.ML.OnnxRuntime.OpenVino`. Đối chiếu ORT ↔ CUDA/cuDNN/TensorRT/driver, x64, DLL native trong output. `InferenceSession` tạo một lần, tái dùng + warmup; `SessionOptions` chỉnh GraphOptimizationLevel/IntraOp/InterOp threads, append EP ưu tiên (`_CUDA/_Tensorrt/_DML/_OpenVINO`) + CPU fallback nhưng kiểm chứng EP thật chạy (log/profiling), node lạ rơi CPU làm chậm. Ưu tiên `OrtValue` hơn `NamedOnnxValue`; `SessionOptions`/`RunOptions`/`InferenceSession`/`OrtValue`/kết quả `Run` đều `Dispose`.
+7. **Dây chuyền**: ngoài UI thread, hàng đợi giới hạn + bỏ frame cũ, `Dispose` `Mat`/tensor, shadow trước loại bỏ. Mất camera/model/timeout báo lỗi, không tự trả `OK`; không gửi ảnh sản xuất ra ngoài.
 
-## Bẫy lỗi thường gặp
-- **Bịa số liệu**: cấm hứa "chính xác 99%" hay bịa FPS/latency — chưa đo ghi `[CHƯA CÓ SỐ]`.
-- **Sai chỉ số**: dùng accuracy tổng trên tập 99% OK là vô nghĩa; phải báo Recall lớp NG và FPR trên OK.
-- **Rò rỉ dữ liệu**: ảnh cùng sản phẩm/lô nằm cả train lẫn test, hoặc chỉnh ngưỡng theo tập test rồi báo chính số đó.
-- **Vòng lặp camera**: quên `Dispose`/`using` `Mat` gây rò RAM sau vài giờ; chạy xử lý nặng trên UI thread; tích lũy hàng đợi thay vì bỏ frame cũ.
-- **Lỗi an toàn chất lượng**: mất kết nối camera/timeout mà tự trả `OK` (phải báo lỗi rõ, không trả OK).
-- **Bảo mật**: không gửi ảnh sản xuất nhà máy ra dịch vụ ngoài.
-
-## Kiểm chứng & mẫu báo cáo
-- Mọi kết quả đo phải ghi đủ: tập đo (số OK/NG, điều kiện), ngưỡng (`conf`/`IoU`), `TP/FP/FN/TN`, `Precision/Recall/FPR`, latency trung bình & p95 trên phần cứng đích, và điều kiện chưa đo.
+## Kiểm chứng
+Ghi tập đo (OK/NG), conf/IoU, `TP/FP/FN/TN`, `Precision/Recall/FPR`, model/opset/EP/package, latency avg+p95 (tiền+inference+hậu xử lý) trên máy đích. Chưa đo ghi `[CHƯA CÓ SỐ]`, cấm bịa accuracy/FPS.

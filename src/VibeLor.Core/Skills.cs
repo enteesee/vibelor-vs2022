@@ -34,7 +34,7 @@ namespace VibeLor.Core
 
         private static readonly HashSet<string> BuiltInIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "core", "debug", "csharp-vs2022", "ai-vision", "refactor-test-review", "checkpoint-context"
+            "core", "debug", "csharp-vs2022", "ui-design", "ai-vision", "visionpro", "refactor-test-review", "checkpoint-context"
         };
 
         private static readonly string[] LegacyBundledFiles =
@@ -75,7 +75,7 @@ namespace VibeLor.Core
                 {
                     Id = "debug",
                     Title = "Debug lỗi nguyên nhân gốc",
-                    Description = "Điều tra crash/exception/lỗi build-runtime, sửa tối thiểu tại gốc",
+                    Description = "Debug crash/exception/build-runtime tại gốc",
                     Keywords = new[] { "lỗi", "bug", "error", "exception", "crash", "không chạy", "fix", "sửa lỗi", "debug", "treo", "deadlock", "null", "stack trace", "cs0" },
                     Body =
                         "QUY TRÌNH DEBUG:\n" +
@@ -89,7 +89,7 @@ namespace VibeLor.Core
                 {
                     Id = "csharp-vs2022",
                     Title = "C# / .NET / Visual Studio 2022",
-                    Description = "C#/.NET/WPF/VS2022 đúng framework & UI thread",
+                    Description = "C#/.NET/WPF/VS2022, UI thread",
                     Keywords = new[] { "c#", "csharp", ".net", "net48", "netstandard", "wpf", "winforms", "asp.net", "xaml", "nuget", "visual studio", "vs2022", "vsix", "vsct", "msbuild", "dispatcher" },
                     Body =
                         "C# / .NET / VS2022:\n" +
@@ -100,24 +100,66 @@ namespace VibeLor.Core
                 },
                 new Skill
                 {
-                    Id = "ai-vision",
-                    Title = "AI Vision công nghiệp",
-                    Description = "Camera/OpenCV/YOLO, quang học mm/px, chỉ số TP/FP/FN",
-                    Keywords = new[] { "vision", "camera", "ảnh", "opencv", "opencvsharp", "yolo", "onnx", "detection", "segmentation", "anomaly", "kiểm tra lỗi", "defect", "unet", "u-net", "fov", "calibration" },
+                    Id = "ui-design",
+                    Title = "Design WPF / WinForms C#",
+                    Description = "WPF/WinForms UI: layout, DPI, theme, MVVM",
+                    Keywords = new[] { "giao diện", "thiết kế", "wpf", "winforms", "design", "ui", "ux", "layout", "theme", "mvvm", "style", "template", "datagrid", "màn hình", "form", "responsive", "dpi", "fluent", "accessibility", "contrast", "spacing", "đẹp", "xaml", "c#" },
                     Body =
-                        "AI VISION CÔNG NGHIỆP:\n" +
-                        "1. Chốt bài toán bằng số: kích thước lỗi (mm), chi phí FN vs FP, tốc độ dây chuyền/ms, camera/đèn/PC, số ảnh OK/NG thật.\n" +
-                        "2. Lỗi rõ hình học/màu -> OpenCV cổ điển trước; lỗi đa dạng -> DL khi có đủ nhãn.\n" +
-                        "3. Tính quang học bằng công thức: mm_per_pixel = FOV_mm / pixel (lỗi cần >=3-5px); blur_pixel = toc_do_mm_s * phoi_sang_s / mm_per_pixel. Số chưa đo ghi [GIẢ ĐỊNH].\n" +
-                        "4. Tách train/val/test theo lô/ca trước khi huấn luyện/chỉnh ngưỡng; xem ca FP/FN thật.\n" +
-                        "BẪY LỖI: cấm bịa accuracy/FPS ([CHƯA CÓ SỐ]); không dùng accuracy tổng trên tập 99% OK (báo Recall NG + FPR OK); quên Dispose Mat rò RAM; xử lý nặng trên UI thread; mất camera mà tự trả OK; gửi ảnh nhà máy ra ngoài.\n" +
-                        "KIỂM CHỨNG: báo đủ tập đo, ngưỡng conf/IoU, TP/FP/FN/TN, Precision/Recall/FPR, latency avg/p95 trên phần cứng đích."
+                        "# Design WPF/WinForms C# — Đẹp mà dùng được\n" +
+                        "\n" +
+                        "## Quy trình\n" +
+                        "1. **Đọc trước khi sửa**: framework/version, theme/resource/màn hình cùng loại, kích thước cửa sổ đích, DPI, chuột/cảm ứng, dữ liệu thật (dài/rỗng/lỗi). Giữ ngôn ngữ thiết kế sẵn có của app; không tự đổi theme toàn cục khi chỉ sửa một màn hình.\n" +
+                        "2. **Phân cấp thị giác**: tiêu đề -> nội dung chính -> trạng thái -> hành động chính/phụ/nguy hiểm. Một accent chính, nền/chữ trung tính; màu trạng thái luôn kèm chữ/icon (OK/NG/Alarm không chỉ dựa vào màu). Spacing nhịp 4/8 nhất quán, font hệ thống của project (Segoe UI), thang chữ rõ, không nhồi control, nút vận hành đủ lớn.\n" +
+                        "3. **Đủ trạng thái**: normal/hover/pressed/disabled/focus/selected/loading/empty/error/success. Contrast chữ thường >=4.5:1, chữ lớn/UI >=3:1; focus bàn phím nhìn thấy, Tab order logic, icon-only có tooltip + accessible name, phím tắt không trùng. Không disable cài đặt/lịch sử/thông tin cần xem chỉ vì đang xử lý, trừ hành động thật sự xung đột.\n" +
+                        "4. **WPF**: `Grid`/`DockPanel`/`StackPanel`/`WrapPanel` đúng việc, cột/hàng Auto/*, `MinWidth`/`MinHeight`; tránh `Canvas`/tọa độ tuyệt đối và Width/Height cứng. `ScrollViewer` đúng chỗ, wrap/trim có chủ đích. Màu/font/spacing/radius gom vào `ResourceDictionary`/`Style`/`ControlTemplate`/`DataTemplate`, không rải hex/margin tùy tiện. Theo MVVM nếu project đã MVVM (binding/`INotifyPropertyChanged`/`ICommand`/validation), code-behind chỉ việc view. Danh sách lớn giữ UI virtualization + container recycling; không bọc list trong `StackPanel`/`ScrollViewer` làm mất virtualization. Việc nặng async ngoài UI thread, cấm `.Result`/`.Wait()`. `Border` không kế thừa `Control`.\n" +
+                        "5. **WinForms**: `TableLayoutPanel`/`FlowLayoutPanel`/`SplitContainer` + `Dock`/`Anchor`/`AutoSize`; tránh tọa độ tuyệt đối không neo. `MinimumSize`, padding/margin nhất quán, `TabIndex` logic, `AcceptButton`/`CancelButton` hợp lý. High DPI theo framework đích (manifest/`AutoScaleMode` nhất quán giữa form và UserControl), test 100/125/150%. `DataGridView` lớn cân nhắc virtual mode, `DoubleBuffered`, `SuspendLayout`/`BeginUpdate` chống flicker. Custom paint xử lý resize/DPI, `Dispose` font/brush/image tránh rò GDI. Cập nhật UI từ thread nền bằng `Invoke`/`BeginInvoke`.\n" +
+                        "6. **HMI công nghiệp**: ảnh camera giữ tỉ lệ, overlay không che lỗi; trạng thái + số đo quan trọng không bị cuộn mất; log/bảng không chiếm hết màn hình.\n" +
+                        "\n" +
+                        "## Kiểm chứng\n" +
+                        "Render/chụp ở kích thước thật + cửa sổ nhỏ/lớn, DPI 100/125/150%, chữ tiếng Việt dài, dữ liệu rỗng/dài/lỗi, light/dark/high-contrast nếu app hỗ trợ. Chưa xem ảnh thật ghi `[CHƯA KIỂM CHỨNG]`, cấm báo đẹp/xong."
+                },
+                new Skill
+                {
+                    Id = "ai-vision",
+                    Title = "AI Vision công nghiệp + ONNX Runtime",
+                    Description = "OpenCV/YOLO/ONNX Runtime, EP GPU, TP/FP/FN",
+                    Keywords = new[] { "vision", "camera", "ảnh", "opencv", "opencvsharp", "yolo", "onnx", "onnxruntime", "ort", "inference", "inferencesession", "execution provider", "cuda", "tensorrt", "directml", "openvino", "detection", "segmentation", "classification", "anomaly", "ocr", "kiểm tra lỗi", "defect", "unet", "u-net", "fov", "calibration", "letterbox", "nms", "int8", "fp16", "quantization", "lượng tử hóa", "tensor", "nhận diện", "phát hiện vật thể" },
+                    Body =
+                        "AI VISION + ONNX RUNTIME — SỐ LIỆU THẬT:\n" +
+                        "1. Chốt bằng số: lỗi nhỏ nhất (mm), chi phí FN vs FP, latency cho phép (ms), camera/đèn/PC/GPU, ảnh OK/NG thật. Thiếu mục quyết định thì hỏi.\n" +
+                        "2. Lỗi rõ hình học/màu -> OpenCV trước; đa dạng + đủ nhãn -> classification/detection/segmentation/anomaly/OCR. mm_per_pixel = FOV_mm / pixel (lỗi tin cậy >=3-5px, đo vật chuẩn); blur_px = tốc_độ_mm_s * phơi_sáng_s / mm_per_pixel (>1px với lỗi nhỏ là hỏng). Chưa đo: [GIẢ ĐỊNH].\n" +
+                        "3. Tách train/val/test theo lô/ca trước khi huấn luyện/chỉnh ngưỡng; xem ca FP/FN. Cấm accuracy tổng trên tập 99% OK — báo Recall NG + FPR OK.\n" +
+                        "4. Hợp đồng ONNX: đọc metadata thật (InputMetadata/OutputMetadata: tên, shape, dtype, dynamic axes, opset, labels), không đoán theo tên file. Tiền xử lý khớp lúc train: resize/letterbox+pad, BGR/RGB, NCHW/NHWC, /255, mean/std, FP32/FP16/INT8. Hậu xử lý: kiểm tra graph đã có sigmoid/softmax/NMS chưa; decode đúng layout ([1,4+nc,N] hay [1,N,4+nc], cxcywh/xyxy), lọc conf, NMS theo lớp/IoU, gỡ letterbox (trừ pad, chia scale, clip); mask segmentation resize về ảnh gốc rồi threshold.\n" +
+                        "5. Export & parity: eval(), input mẫu đúng shape/dtype, dynamic axes chỉ trục thật biến thiên (batch/H/W), opset không vượt ORT/EP đích. onnx.checker + so PyTorch vs ONNX Runtime cùng tiền xử lý (sai số + chỉ số task) trước simplify/quantize. INT8: CNN ưu tiên static + calibration set đại diện sản xuất; dynamic hợp transformer/RNN hơn; xong đo lại Recall/FPR + latency.\n" +
+                        "6. C# ONNX Runtime: đúng 1 họ package theo EP, không trộn native khác version: CPU Microsoft.ML.OnnxRuntime, CUDA/TensorRT Microsoft.ML.OnnxRuntime.Gpu (+ native theo OS nếu bản đó yêu cầu), DirectML Microsoft.ML.OnnxRuntime.DirectML, OpenVINO Intel.ML.OnnxRuntime.OpenVino. Đối chiếu ORT <-> CUDA/cuDNN/TensorRT/driver, x64, DLL native trong output. InferenceSession tạo một lần, tái dùng + warmup; SessionOptions chỉnh GraphOptimizationLevel/IntraOp/InterOp threads, append EP ưu tiên (_CUDA/_Tensorrt/_DML/_OpenVINO) + CPU fallback nhưng kiểm chứng EP thật chạy (log/profiling), node lạ rơi CPU làm chậm. Ưu tiên OrtValue hơn NamedOnnxValue; SessionOptions/RunOptions/InferenceSession/OrtValue/kết quả Run đều Dispose.\n" +
+                        "7. Dây chuyền: ngoài UI thread, hàng đợi giới hạn + bỏ frame cũ, Dispose Mat/tensor, shadow trước loại bỏ. Mất camera/model/timeout báo lỗi, không tự trả OK; không gửi ảnh sản xuất ra ngoài.\n" +
+                        "KIỂM CHỨNG: ghi tập đo (OK/NG), conf/IoU, TP/FP/FN/TN, Precision/Recall/FPR, model/opset/EP/package, latency avg+p95 (tiền+inference+hậu xử lý) trên máy đích. Chưa đo ghi [CHƯA CÓ SỐ], cấm bịa accuracy/FPS."
+                },
+                new Skill
+                {
+                    Id = "visionpro",
+                    Title = "Cognex VisionPro / QuickBuild",
+                    Description = "Cognex VisionPro/QuickBuild/PatMax, license",
+                    Keywords = new[] { "cognex", "visionpro", "quickbuild", "patmax", "patquick", "patflex", "cogtoolblock", "cogjobmanager", "cogjob", "cogpmaligntool", "cogblobtool", "cogfixturetool", "cogcalipertool", "cogidtool", "cogocrmax", "cogserializer", "cogrecorddisplay", "cogacqfifo", "vidi", "visionpro deep learning", "vpp", "vision" },
+                    Body =
+                        "# Cognex VisionPro — Đúng hệ, đúng license\n" +
+                        "\n" +
+                        "## Quy trình\n" +
+                        "1. **Phân biệt hệ trước khi code**: VisionPro cổ điển trên PC (.NET, QuickBuild, `CogJobManager`/`CogJob`, `CogToolBlock`) khác VisionPro Deep Learning/ViDi (Blue Locate/Read, Red Analyze, Green Classify; `DLRuntime` cần cài VPDL), khác In-Sight/DataMan. Đọc project/references/version + .NET đích thật; không đoán DLL/API, không trộn API giữa các hệ.\n" +
+                        "2. **Kiến trúc job**: QuickBuild dựng job (image source, vision tools, I/O) lưu `.vpp`; app .NET load `CogSerializer.LoadObjectFromFile` cast `CogJobManager`, chạy `CogJob`, nhận `UserResultAvailable`/`FailureItemAvailable`; sau load flush queue tránh kết quả cũ. Handler ngoài UI thread -> `Invoke`/Dispatcher. Dùng xong `Shutdown()` JobManager/Job; load lại phải `Shutdown` bản cũ trước. `CogToolBlock` gom tools, expose `Inputs`/`Outputs` terminals + script; sau `Run` luôn kiểm tra `RunStatus.Result` (Accept/Warning/Reject/Error) + Message/Exception, lỗi nặng có thể chỉ lộ ở đó.\n" +
+                        "3. **Chọn tool đúng việc**: `CogPMAlignTool` (PatMax/PatQuick/PatFlex) định vị pose -> `CogFixtureTool` cho tool sau chạy theo vật; `CogBlobTool` phân đoạn/morphology/lọc/sắp xếp; `CogCaliperTool`/`CogFindLineTool`/`CogFindCircleTool` đo cạnh/hình học; `CogHistogramTool`/IPOneImage/Mask tiền xử lý; `CogIDTool` barcode; `CogOCRMaxTool`/`CogOCVTool` ký tự; `CogCalibCheckerboardTool`/`CogCalibNPointToNPointTool` hiệu chuẩn.\n" +
+                        "4. **Tọa độ**: mỗi ảnh có coordinate space tree; `@` là root (chưa calibrate là pixel, gốc góc trên-trái), `#` là pixel space, `SelectedSpaceName` quyết định hệ tool báo kết quả. Calibration gắn transform sang mm; fixture gắn pose vật. Gửi PLC/robot ghi rõ hệ + đơn vị + transform; kết quả ViDi View/Match đổi về Image/Pixel space trước khi vẽ/gửi.\n" +
+                        "5. **Thu ảnh**: `CogAcqFifoTool`/`ICogAcqFifo`, trigger manual/auto/free-run, exposure/strobe/ROI/timeout; auto trigger: Complete tự chạy khi `TriggerEnabled`, gọi `StartAcquire` là sai. Theo dõi Overrun/missed trigger, queue overflow; nhiều camera/1 job tự quản queue/trigger. Hiển thị `CogRecordDisplay` từ LastRun record, `Dispose` khi đóng form.\n" +
+                        "6. **License/version**: mỗi tool cần license USB key (PMAlign theo thuật toán, ID 1D/2D/verify, OCR, Blob, Caliper, số camera GigE); build được không chứng minh chạy được — kiểm tra license thật trên máy đích (QuickBuild/Cogtool/`GetLicensedFeatures` nếu hỗ trợ). `.vpp` load bằng assembly mới nhất: nâng version test lại job + backup `.vpp`/recipe. Không tắt GC bừa; đo latency/memory.\n" +
+                        "\n" +
+                        "## Kiểm chứng\n" +
+                        "Ảnh OK/NG theo lô, `RunStatus` từng tool, score/threshold, TP/FP/FN, job avg/p95, trigger không mất, đúng PC/camera/license đích. Chưa có máy đích ghi `[CHƯA KIỂM CHỨNG]`, cấm hứa chạy."
                 },
                 new Skill
                 {
                     Id = "refactor-test-review",
                     Title = "Refactor an toàn / Viết test / Review code",
-                    Description = "Refactor giữ hành vi, viết unit test, review mức S0-S3",
+                    Description = "Refactor, unit test, review S0-S3",
                     Keywords = new[] { "refactor", "tối ưu", "dọn", "clean", "đổi tên", "rename", "test", "unit test", "kiểm thử", "coverage", "review", "đánh giá", "kiểm tra code", "audit" },
                     Body =
                         "CHỌN ĐÚNG 1 CHẾ ĐỘ (không trộn vào 1 diff):\n" +
@@ -129,7 +171,7 @@ namespace VibeLor.Core
                 {
                     Id = "checkpoint-context",
                     Title = "Checkpoint / Rules / Quản lý context",
-                    Description = "Việc dài nhiều phiên, rules dự án & nén context",
+                    Description = "Việc dài, rules, nén context",
                     Keywords = new[] { "checkpoint", "rules", "context", "agents.md", "khôi phục", "undo", "resume", "tiếp tục", "nhiều phiên", "dài", "giai đoạn", "git" },
                     Body =
                         "VIỆC DÀI / NHIỀU PHIÊN (việc nhỏ không cần checkpoint):\n" +
@@ -334,12 +376,16 @@ namespace VibeLor.Core
         private static string[] FallbackKeywordsFor(string fileStem, string title)
         {
             string n = (fileStem ?? "").ToLowerInvariant();
+            if (n.Contains("cognex") || n.Contains("visionpro") || n.Contains("07"))
+                return new[] { "cognex", "visionpro", "quickbuild", "patmax", "patquick", "cogtoolblock", "cogjobmanager", "cogpmaligntool", "cogblobtool", "cogfixturetool", "vidi", "vpp", "vision" };
+            if (n.Contains("wpf") || n.Contains("winforms") || n.Contains("design") || n.Contains("08"))
+                return new[] { "giao diện", "thiết kế", "wpf", "winforms", "design", "ui", "layout", "theme", "mvvm", "dpi", "xaml", "c#" };
             if (n.Contains("debug") || n.Contains("02"))
                 return new[] { "lỗi", "bug", "error", "exception", "crash", "không chạy", "fix", "sửa lỗi", "debug" };
             if (n.Contains("csharp") || n.Contains("03"))
                 return new[] { "c#", "csharp", ".net", "wpf", "winforms", "asp.net", "xaml", "nuget", "visual studio", "vs2022" };
-            if (n.Contains("vision") || n.Contains("04"))
-                return new[] { "vision", "camera", "ảnh", "opencv", "yolo", "detection", "kiểm tra lỗi", "defect", "unet", "u-net" };
+            if (n.Contains("vision") || n.Contains("04") || n.Contains("onnx"))
+                return new[] { "vision", "camera", "ảnh", "opencv", "yolo", "onnx", "onnxruntime", "ort", "inference", "cuda", "tensorrt", "directml", "openvino", "detection", "segmentation", "kiểm tra lỗi", "defect", "unet", "u-net", "letterbox", "nms", "int8", "quantization" };
             if (n.Contains("refactor") || n.Contains("05"))
                 return new[] { "refactor", "tối ưu", "dọn", "clean", "đổi tên", "rename", "test", "review", "kiểm thử" };
             if (n.Contains("checkpoint") || n.Contains("06"))
