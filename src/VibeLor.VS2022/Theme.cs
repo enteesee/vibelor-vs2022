@@ -169,6 +169,58 @@ namespace VibeLor.VS2022
             return tb;
         }
 
+        /// <summary>Chữ chọn/copy được như text thường (user chốt 30/12/2026:
+        /// kéo dê chọn từng đoạn trong câu trả lời rồi Ctrl+C): RichTextBox
+        /// chỉ đọc, nền trong suốt, không viền, không thanh cuộn riêng —
+        /// trông y hệt TextBlock cũ nhưng bôi đen/copy từng đoạn được, kể cả
+        /// kéo qua nhiều đoạn văn trong cùng một tin nhắn. Caller tự thêm
+        /// Paragraph/BlockUIContainer vào Document và gắn SelectionCopyMenu
+        /// + ForwardMouseWheel (RichTextBox có ScrollViewer trong ruột, không
+        /// chuyển cuộn chuột ra ngoài là nó nuốt mất cuộn của cả khung chat).</summary>
+        public static RichTextBox SelectableText(double size = 12.5, FontFamily font = null, double lineHeight = 0)
+        {
+            var box = new RichTextBox
+            {
+                IsReadOnly = true,
+                IsReadOnlyCaretVisible = false,
+                IsTabStop = false,
+                FocusVisualStyle = null,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                FontFamily = font ?? UiFont,
+                FontSize = size,
+                SelectionBrush = Accent,
+                Cursor = Cursors.IBeam,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var doc = new FlowDocument
+            {
+                PagePadding = new Thickness(0),
+                FontFamily = font ?? UiFont,
+                FontSize = size,
+                LineHeight = lineHeight > 0 ? lineHeight : size * 1.45
+            };
+            doc.SetResourceReference(TextElement.ForegroundProperty,
+                EnvironmentColors.ToolWindowTextBrushKey);
+            box.Document = doc;
+            Fg(box, EnvironmentColors.ToolWindowTextBrushKey);
+            return box;
+        }
+
+        /// <summary>Đoạn văn trong SelectableText: margin/line-height như
+        /// TextBlock đoạn văn cũ để layout không nhảy khi đổi sang chọn được.</summary>
+        public static Paragraph Para(double size = 12.5)
+        {
+            return new Paragraph
+            {
+                Margin = new Thickness(0),
+                FontSize = size,
+                LineHeight = size * 1.45
+            };
+        }
+
         /// <summary>Tiêu đề section trong Settings / thẻ chào.</summary>
         public static TextBlock SectionTitle(string text)
         {
@@ -892,10 +944,12 @@ namespace VibeLor.VS2022
             }
         }
 
-        /// <summary>Dựng inline diff màu (+ xanh, - đỏ, @@ accent) dùng chung cho hộp duyệt và thẻ tool.</summary>
-        public static void RenderDiffLines(TextBlock target, string diff, bool showLineNumbers)
+        /// <summary>Dựng inline diff màu (+ xanh, - đỏ, @@ accent) dùng chung cho hộp duyệt và thẻ tool.
+        /// Nhận InlineCollection để dùng được cả trong Paragraph của
+        /// SelectableText (chọn/copy từng dòng diff) lẫn TextBlock.</summary>
+        public static void RenderDiffLines(InlineCollection inlines, string diff, bool showLineNumbers)
         {
-            target.Inlines.Clear();
+            inlines.Clear();
             string[] lines = (diff ?? "").Replace("\r\n", "\n").Split('\n');
             int pad = Math.Max(4, lines.Length.ToString().Length);
             for (int i = 0; i < lines.Length; i++)
@@ -903,7 +957,7 @@ namespace VibeLor.VS2022
                 string line = lines[i];
                 if (showLineNumbers)
                 {
-                    target.Inlines.Add(new Run((i + 1).ToString().PadLeft(pad) + "  ")
+                    inlines.Add(new Run((i + 1).ToString().PadLeft(pad) + "  ")
                     {
                         Foreground = GutterFg
                     });
@@ -924,8 +978,8 @@ namespace VibeLor.VS2022
                     run.Foreground = Accent;
                     run.FontWeight = FontWeights.SemiBold;
                 }
-                target.Inlines.Add(run);
-                if (i < lines.Length - 1) target.Inlines.Add(new LineBreak());
+                inlines.Add(run);
+                if (i < lines.Length - 1) inlines.Add(new LineBreak());
             }
         }
 
@@ -945,6 +999,89 @@ namespace VibeLor.VS2022
             };
             menu.Items.Add(item);
             return menu;
+        }
+
+        /// <summary>Menu chuột phải trên chữ chọn được: "Sao chép đoạn chọn"
+        /// (chỉ bật khi đang bôi đen một đoạn, Ctrl+C cũng copy đoạn đó) +
+        /// "Sao chép toàn bộ" khi caller đưa hàm lấy toàn văn. Không đưa
+        /// toàn văn thì chỉ có mục đoạn chọn.</summary>
+        public static ContextMenu SelectionCopyMenu(RichTextBox box, Func<string> getWholeText,
+            string wholeLabel = "Sao chép toàn bộ")
+        {
+            var menu = new ContextMenu();
+            var copySelection = new MenuItem { Header = "Sao chép đoạn chọn", Icon = CopyIcon() };
+            copySelection.Click += (s, e) =>
+            {
+                try
+                {
+                    if (box.Selection != null && !box.Selection.IsEmpty)
+                    {
+                        // Selection.Text kèm \r\n ở cuối đoạn văn — cắt đuôi
+                        // xuống dòng thừa, giữ nguyên nội dung đoạn chọn.
+                        string text = box.Selection.Text.TrimEnd('\r', '\n');
+                        if (text.Length > 0) Clipboard.SetText(text);
+                    }
+                }
+                catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
+            };
+            menu.Items.Add(copySelection);
+            if (getWholeText != null)
+            {
+                var copyWhole = new MenuItem { Header = wholeLabel, Icon = CopyIcon() };
+                copyWhole.Click += (s, e) =>
+                {
+                    try
+                    {
+                        string text = getWholeText();
+                        if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
+                    }
+                    catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
+                };
+                menu.Items.Add(copyWhole);
+            }
+            menu.Opened += (s, e) =>
+                copySelection.IsEnabled = box.Selection != null && !box.Selection.IsEmpty;
+            return menu;
+        }
+
+        /// <summary>Chuyển mọi cuộn chuột trên chữ chọn được (không cuộn
+        /// riêng) ra ScrollViewer cha — RichTextBox có ScrollViewer trong
+        /// ruột, không chuyển là lăn chuột trên câu trả lời không cuộn chat.</summary>
+        public static void ForwardMouseWheel(FrameworkElement el, UIElement parent)
+        {
+            if (el == null || parent == null) return;
+            el.PreviewMouseWheel += (s, e) =>
+            {
+                e.Handled = true;
+                parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+                {
+                    RoutedEvent = UIElement.MouseWheelEvent,
+                    Source = el
+                });
+            };
+        }
+
+        /// <summary>Như ForwardMouseWheelToParent nhưng cho RichTextBox có
+        /// cuộn riêng (code block/diff dài): cuộn trong hộp trước, chạm biên
+        /// mới chuyển ra khung chat.</summary>
+        public static void ForwardMouseWheelAtBoundary(RichTextBox inner, UIElement parent)
+        {
+            if (inner == null || parent == null) return;
+            inner.PreviewMouseWheel += (s, e) =>
+            {
+                double scrollable = Math.Max(0, inner.ExtentHeight - inner.ViewportHeight);
+                bool atTop = inner.VerticalOffset <= 0;
+                bool atBottom = inner.VerticalOffset >= scrollable;
+                if (scrollable <= 0 || (e.Delta > 0 && atTop) || (e.Delta < 0 && atBottom))
+                {
+                    e.Handled = true;
+                    parent.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+                    {
+                        RoutedEvent = UIElement.MouseWheelEvent,
+                        Source = inner
+                    });
+                }
+            };
         }
 
         /// <summary>Chuyển cuộn chuột từ ScrollViewer con ra ScrollViewer cha khi chạm biên (tránh khóa cuộn).</summary>

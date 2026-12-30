@@ -171,6 +171,17 @@ jobs:
           if ($chat -notmatch '_modelCombo' -or $chat -notmatch 'LoadChatModelsAsync') {
             throw "ChatControl.cs mất dropdown chọn model trong composer (_modelCombo)"
           }
+          # Chữ trong chat phải chọn/copy từng đoạn được như text thường
+          # (user chốt 30/12/2026): thân tin nhắn dựng bằng SelectableText
+          # (RichTextBox chỉ đọc) + menu Sao chép đoạn chọn. Quay lại
+          # TextBlock là mất chọn chữ. Mẫu có dấu ngoặc, comment không tự
+          # giết guard.
+          if ($chat -notmatch 'Theme\.SelectableText\(' -or $chat -notmatch 'SelectionCopyMenu\(') {
+            throw "ChatControl.cs mất chữ chọn/copy từng đoạn (Theme.SelectableText/SelectionCopyMenu)"
+          }
+          if ($theme -notmatch 'IsReadOnly = true' -or $theme -notmatch 'SelectionCopyMenu\(RichTextBox') {
+            throw "Theme.cs mất SelectableText chỉ đọc / SelectionCopyMenu"
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x

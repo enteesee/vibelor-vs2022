@@ -55,7 +55,7 @@ namespace VibeLor.VS2022
         private bool _loadingModels;
         private TextBlock _status, _tokenLabel, _modelLabel;
         private Ellipse _statusDot;
-        private TextBlock _streamingText;
+        private RichTextBox _streamingText; // chữ chọn/copy từng đoạn được ngay khi đang stream
         private Border _streamingCard;
         private readonly StringBuilder _streamingBuffer = new StringBuilder();
         private readonly StringBuilder _pendingStreamText = new StringBuilder();
@@ -1008,14 +1008,24 @@ namespace VibeLor.VS2022
             var card = Theme.Card();
             var panel = new StackPanel();
             panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Sẵn sàng"));
-            panel.Children.Add(Theme.Text("Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, true));
-            var body = Theme.Text(
+            var body = Theme.SelectableText();
+            body.Margin = new Thickness(0, 0, 0, 10);
+            var titlePara = Theme.Para(13);
+            titlePara.Inlines.Add(new Run("Sẵn sàng vibe code A-Z trong Visual Studio 2022.")
+                { FontWeight = FontWeights.SemiBold });
+            body.Document.Blocks.Add(titlePara);
+            var bodyPara = Theme.Para();
+            bodyPara.Margin = new Thickness(0, 4, 0, 0);
+            bodyPara.Foreground = Theme.MutedBrush;
+            bodyPara.Inlines.Add(new Run(
                 "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong — duyệt diff theo Ask/AutoEdit/FullAuto.\n" +
                 "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải > VibeLor: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.\n" +
                 "Chọn model ngay ở hàng dưới ô nhập; lệnh tắt /fix /test /review /explain /comment.\n" +
-                "AI đang xử lý vẫn gõ gửi tiếp được — tin vào hàng đợi ngay trên ô nhập, sửa/xóa/đẩy lên đầu tùy ý, xong lượt tự chạy tiếp.",
-                12.5, false, true);
-            body.Margin = new Thickness(0, 4, 0, 10);
+                "AI đang xử lý vẫn gõ gửi tiếp được — tin vào hàng đợi ngay trên ô nhập, sửa/xóa/đẩy lên đầu tùy ý, xong lượt tự chạy tiếp.\n" +
+                "Kéo chọn chữ trong câu trả lời rồi Ctrl+C để copy từng đoạn như text thường."));
+            body.Document.Blocks.Add(bodyPara);
+            Theme.ForwardMouseWheel(body, _scroll);
+            body.ContextMenu = Theme.SelectionCopyMenu(body, null);
             panel.Children.Add(body);
 
             var chips = new WrapPanel();
@@ -1381,17 +1391,23 @@ namespace VibeLor.VS2022
                 _renderTimer.Stop();
                 return;
             }
+            // Đang bôi đen chọn chữ để copy thì KHÔNG dựng lại document dưới
+            // tay người dùng (dựng lại là mất vùng chọn giữa chừng) — giữ
+            // nguyên hiển thị, bỏ chọn xong lượt tick sau tự render bù;
+            // stream kết thúc thì FinalizeStreamingCard dựng bản đầy đủ.
+            if (_streamingText.Selection != null && !_streamingText.Selection.IsEmpty)
+                return;
             _streamDirty = false;
             string snapshot = _streamingBuffer.ToString();
             if (snapshot.Length > 60000)
             {
                 // Trả lời rất dài: hiển thị đuôi dạng text thuần để không treo UI render markdown O(n^2)
-                _streamingText.Inlines.Clear();
-                _streamingText.Inlines.Add(new Run("…(phần đầu đã cắt khi hiển thị)\n" + snapshot.Substring(snapshot.Length - 60000)));
+                var para = Theme.Para();
+                para.Inlines.Add(new Run("…(phần đầu đã cắt khi hiển thị)\n" + snapshot.Substring(snapshot.Length - 60000)));
+                _streamingText.Document.Blocks.Clear();
+                _streamingText.Document.Blocks.Add(para);
             }
             else RenderMarkdown(_streamingText, snapshot);
-            if (_streamingCard != null)
-                _streamingCard.ContextMenu = Theme.CopyMenu(() => snapshot);
             ScrollToEndIfPinned();
         }
 
@@ -1400,9 +1416,13 @@ namespace VibeLor.VS2022
             if (_streamingCard != null) return;
             _streamingPanel = new StackPanel();
             _streamingPanel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Trả lời"));
-            _streamingText = Theme.Text("");
+            _streamingText = Theme.SelectableText();
+            Theme.ForwardMouseWheel(_streamingText, _scroll);
+            _streamingText.ContextMenu = Theme.SelectionCopyMenu(_streamingText,
+                () => _streamingBuffer.ToString(), "Sao chép toàn bộ câu trả lời");
             _streamingPanel.Children.Add(_streamingText);
             _streamingCard = Theme.Card();
+            _streamingCard.ContextMenu = Theme.CopyMenu(() => _streamingBuffer.ToString());
             _streamingCard.Child = _streamingPanel;
             _messages.Children.Add(_streamingCard);
             ScrollToEndIfPinned();
@@ -1431,7 +1451,7 @@ namespace VibeLor.VS2022
                 _messages.Children.Remove(card);
                 return;
             }
-            // Bỏ TextBlock stream phẳng (phần tử cuối), giữ RoleHeader ở đầu.
+            // Bỏ hộp stream phẳng (phần tử cuối), giữ RoleHeader ở đầu.
             while (panel.Children.Count > 1)
                 panel.Children.RemoveAt(panel.Children.Count - 1);
             string shown = snapshot.Length > 60000
@@ -1478,11 +1498,18 @@ namespace VibeLor.VS2022
             };
             Grid.SetColumn(dot, 0);
             grid.Children.Add(dot);
-            var tb = Theme.Text("", 12.5, false, !dangerText);
-            tb.Inlines.Add(new Run(label + ": ") { Foreground = color, FontWeight = FontWeights.SemiBold });
+            // Chọn/copy từng đoạn được như câu trả lời (lỗi dài hay cần copy
+            // một đoạn để gửi đi hỏi).
+            var tb = Theme.SelectableText();
+            if (!dangerText) tb.Document.Foreground = Theme.MutedBrush;
+            var para = Theme.Para();
+            para.Inlines.Add(new Run(label + ": ") { Foreground = color, FontWeight = FontWeights.SemiBold });
             var body = new Run(text);
             if (dangerText) body.Foreground = Theme.Danger;
-            tb.Inlines.Add(body);
+            para.Inlines.Add(body);
+            tb.Document.Blocks.Add(para);
+            Theme.ForwardMouseWheel(tb, _scroll);
+            tb.ContextMenu = Theme.SelectionCopyMenu(tb, () => text);
             Grid.SetColumn(tb, 1);
             grid.Children.Add(tb);
             Theme.SetAccentCardContent(card, grid);
@@ -1706,36 +1733,35 @@ namespace VibeLor.VS2022
 
             if (!string.IsNullOrEmpty(body))
             {
-                var tb = new TextBlock
-                {
-                    FontFamily = Theme.CodeFont,
-                    FontSize = 11.5,
-                    TextWrapping = isDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
-                    LineHeight = 16,
-                    Padding = new Thickness(2, 2, 2, 2)
-                };
-                Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+                // Chi tiết/diff chọn/copy từng đoạn được như text thường.
+                var tb = Theme.SelectableText(11.5, Theme.CodeFont, 16);
+                tb.Padding = new Thickness(8, 6, 8, 7);
+                tb.MaxHeight = 300;
+                tb.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+                tb.HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
                 string shown = body.Length > 20000
-                    ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, chuột phải Sao chép để lấy toàn bộ)"
+                    ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, chuột phải Sao chép toàn bộ để lấy đủ)"
                     : body;
-                if (isDiff) Theme.RenderDiffLines(tb, shown, false);
-                else tb.Text = shown;
-                var innerScroll = new ScrollViewer
+                var para = Theme.Para(11.5);
+                para.LineHeight = 16;
+                if (isDiff)
                 {
-                    Content = tb,
-                    MaxHeight = 300,
-                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                    HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
-                };
-                Theme.ForwardMouseWheelToParent(innerScroll, _scroll);
+                    Theme.RenderDiffLines(para.Inlines, shown, false);
+                    tb.Document.PageWidth = LongestLineWidth(shown, 11.5);
+                }
+                else para.Inlines.Add(new Run(shown));
+                tb.Document.Blocks.Add(para);
+                Theme.ForwardMouseWheelAtBoundary(tb, _scroll);
+                string wholeBody = body;
+                tb.ContextMenu = Theme.SelectionCopyMenu(tb, () => wholeBody, "Sao chép toàn bộ chi tiết");
                 bodyHost.Child = new Border
                 {
                     CornerRadius = new CornerRadius(8),
                     BorderThickness = new Thickness(1),
                     Background = Theme.CodeBrush,
                     BorderBrush = Theme.BorderSoftBrush,
-                    Padding = new Thickness(6, 4, 6, 5),
-                    Child = innerScroll
+                    Padding = new Thickness(0),
+                    Child = tb
                 };
 
                 Path chevron;
@@ -1757,12 +1783,24 @@ namespace VibeLor.VS2022
             ScrollToEndIfPinned();
         }
 
-        /// <summary>Markdown nhẹ khi đang stream (1 TextBlock, rẻ): khối ```code```
-        /// hiện font mono nền code, **đậm**, `code` nội dòng, tiêu đề #.
-        /// Stream xong thì FinalizeStreamingCard dựng lại thành block thật.</summary>
-        private void RenderMarkdown(TextBlock target, string text)
+        /// <summary>Bề rộng trang cho code/diff không xuống dòng: ước lượng
+        /// theo dòng dài nhất (Consolas ~0,62em/ký tự, lấy dư) để dòng dài
+        /// cuộn ngang thay vì bị bẻ dòng như text thường.</summary>
+        private static double LongestLineWidth(string text, double fontSize)
         {
-            target.Inlines.Clear();
+            int longest = 0;
+            foreach (string line in (text ?? "").Replace("\r\n", "\n").Split('\n'))
+                if (line.Length > longest) longest = line.Length;
+            return Math.Min(24000, longest * fontSize * 0.62 + 32);
+        }
+
+        /// <summary>Markdown nhẹ khi đang stream (1 đoạn văn chọn được, rẻ):
+        /// khối ```code``` hiện font mono nền code, **đậm**, `code` nội dòng,
+        /// tiêu đề #. Stream xong thì FinalizeStreamingCard dựng lại thành
+        /// block thật.</summary>
+        private void RenderMarkdown(RichTextBox target, string text)
+        {
+            var para = Theme.Para();
             var parts = text.Split(new[] { "```" }, StringSplitOptions.None);
             for (int i = 0; i < parts.Length; i++)
             {
@@ -1781,22 +1819,32 @@ namespace VibeLor.VS2022
                         FontSize = 12,
                         Background = Theme.CodeBrush
                     };
-                    target.Inlines.Add(run);
+                    para.Inlines.Add(run);
                 }
                 else
                 {
-                    AddInlineMarkdown(target, parts[i]);
+                    AddInlineMarkdown(para.Inlines, parts[i]);
                 }
             }
+            target.Document.Blocks.Clear();
+            target.Document.Blocks.Add(para);
         }
 
-        /// <summary>Dựng nội dung tin nhắn thành từng block rõ ràng: đoạn văn,
-        /// tiêu đề, danh sách, và CODE BLOCK thật (thẻ nền code, header ngôn ngữ
-        /// + nút Sao chép, cuộn ngang riêng, tô màu cú pháp) — code không còn
-        /// hiển thị như text thường (user chốt 30/12/2026).</summary>
+        /// <summary>Dựng nội dung tin nhắn thành MỘT document chọn được:
+        /// đoạn văn/tiêu đề/danh sách là Paragraph, CODE BLOCK thật (thẻ nền
+        /// code, header ngôn ngữ + nút icon sao chép, cuộn ngang riêng, tô
+        /// màu cú pháp) nhúng dạng BlockUIContainer — kéo dê chọn/copy từng
+        /// đoạn như text thường, kéo qua nhiều đoạn văn trong cùng câu trả
+        /// lời cũng được; trong code block chọn riêng từng đoạn code
+        /// (user chốt 30/12/2026).</summary>
         private void RenderMarkdownBlocks(StackPanel panel, string text)
         {
-            string[] lines = (text ?? "").Replace("\r\n", "\n").Split('\n');
+            var box = Theme.SelectableText();
+            Theme.ForwardMouseWheel(box, _scroll);
+            string whole = text ?? "";
+            box.ContextMenu = Theme.SelectionCopyMenu(box, () => whole, "Sao chép toàn bộ tin nhắn");
+            var doc = box.Document;
+            string[] lines = whole.Replace("\r\n", "\n").Split('\n');
             var paragraph = new System.Collections.Generic.List<string>();
             int i = 0;
             while (i < lines.Length)
@@ -1804,7 +1852,7 @@ namespace VibeLor.VS2022
                 string trimmed = lines[i].TrimStart();
                 if (trimmed.StartsWith("```"))
                 {
-                    FlushParagraph(panel, paragraph);
+                    FlushParagraph(doc, paragraph);
                     string lang = trimmed.Substring(3).Trim();
                     var code = new StringBuilder();
                     i++;
@@ -1814,26 +1862,32 @@ namespace VibeLor.VS2022
                         i++;
                     }
                     i++; // bỏ dòng ``` đóng (nếu có)
-                    panel.Children.Add(BuildCodeBlock(lang, code.ToString().TrimEnd('\n', '\r')));
+                    doc.Blocks.Add(new BlockUIContainer(
+                        BuildCodeBlock(lang, code.ToString().TrimEnd('\n', '\r')))
+                    {
+                        Margin = new Thickness(0, 3, 0, 8)
+                    });
                     continue;
                 }
                 if (string.IsNullOrWhiteSpace(lines[i]))
                 {
-                    FlushParagraph(panel, paragraph);
+                    FlushParagraph(doc, paragraph);
                     i++;
                     continue;
                 }
                 paragraph.Add(lines[i]);
                 i++;
             }
-            FlushParagraph(panel, paragraph);
+            FlushParagraph(doc, paragraph);
+            if (doc.Blocks.Count == 0) doc.Blocks.Add(Theme.Para());
+            panel.Children.Add(box);
         }
 
-        private void FlushParagraph(StackPanel panel, System.Collections.Generic.List<string> lines)
+        private void FlushParagraph(FlowDocument doc, System.Collections.Generic.List<string> lines)
         {
             if (lines.Count == 0) return;
-            var tb = Theme.Text("");
-            tb.Margin = new Thickness(0, 1, 0, 5);
+            var para = Theme.Para();
+            para.Margin = new Thickness(0, 1, 0, 5);
             for (int i = 0; i < lines.Count; i++)
             {
                 string line;
@@ -1842,10 +1896,10 @@ namespace VibeLor.VS2022
                 string t = shown.TrimStart();
                 if (!heading && (t.StartsWith("- ") || t.StartsWith("* ")))
                     shown = "•  " + t.Substring(2);
-                AddBoldAndCode(tb, shown, heading);
-                if (i < lines.Count - 1) tb.Inlines.Add(new LineBreak());
+                AddBoldAndCode(para.Inlines, shown, heading);
+                if (i < lines.Count - 1) para.Inlines.Add(new LineBreak());
             }
-            panel.Children.Add(tb);
+            doc.Blocks.Add(para);
             lines.Clear();
         }
 
@@ -1857,7 +1911,6 @@ namespace VibeLor.VS2022
                 BorderThickness = new Thickness(1),
                 Background = Theme.CodeBrush,
                 BorderBrush = Theme.BorderSoftBrush,
-                Margin = new Thickness(0, 3, 0, 8),
                 Padding = new Thickness(0)
             };
             var stack = new StackPanel();
@@ -1901,25 +1954,21 @@ namespace VibeLor.VS2022
             divider.Margin = new Thickness(0);
             stack.Children.Add(divider);
 
-            var tb = new TextBlock
-            {
-                FontFamily = Theme.CodeFont,
-                FontSize = 12,
-                LineHeight = 17,
-                TextWrapping = TextWrapping.NoWrap,
-                Padding = new Thickness(10, 7, 10, 9)
-            };
-            Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-            RenderCodeWithSyntax(tb, code, lang);
-            var scroll = new ScrollViewer
-            {
-                Content = tb,
-                MaxHeight = 380,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
-            };
-            Theme.ForwardMouseWheelToParent(scroll, _scroll);
-            stack.Children.Add(scroll);
+            // Code chọn/copy từng đoạn được (kéo dê như text thường), dòng
+            // dài cuộn ngang riêng trong hộp, không bẻ dòng.
+            var tb = Theme.SelectableText(12, Theme.CodeFont, 17);
+            tb.Padding = new Thickness(10, 7, 10, 9);
+            tb.MaxHeight = 380;
+            tb.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            tb.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            tb.Document.PageWidth = LongestLineWidth(code, 12);
+            var codePara = Theme.Para(12);
+            codePara.LineHeight = 17;
+            RenderCodeWithSyntax(codePara.Inlines, code, lang);
+            tb.Document.Blocks.Add(codePara);
+            Theme.ForwardMouseWheelAtBoundary(tb, _scroll);
+            tb.ContextMenu = Theme.SelectionCopyMenu(tb, () => codeCopy, "Sao chép toàn bộ code");
+            stack.Children.Add(tb);
             card.Child = stack;
             card.ContextMenu = Theme.CopyMenu(() => codeCopy);
             return card;
@@ -1938,9 +1987,9 @@ namespace VibeLor.VS2022
 
         /// <summary>Tô màu cú pháp nhẹ bằng regex (từ khóa/chuỗi/số/chú thích),
         /// đủ phân biệt code với text thường, không cần thư viện ngoài.</summary>
-        private static void RenderCodeWithSyntax(TextBlock target, string code, string lang)
+        private static void RenderCodeWithSyntax(InlineCollection inlines, string code, string lang)
         {
-            target.Inlines.Clear();
+            inlines.Clear();
             string l = (lang ?? "").ToLowerInvariant();
             bool hashComment = l == "python" || l == "py" || l == "bash" || l == "sh" ||
                                l == "powershell" || l == "ps1" || l == "yaml" || l == "yml" || l == "ruby";
@@ -1954,7 +2003,7 @@ namespace VibeLor.VS2022
             foreach (System.Text.RegularExpressions.Match m in regex.Matches(code))
             {
                 if (m.Index > pos)
-                    target.Inlines.Add(new Run(code.Substring(pos, m.Index - pos)));
+                    inlines.Add(new Run(code.Substring(pos, m.Index - pos)));
                 var run = new Run(m.Value);
                 if (m.Groups["comment"].Success)
                 {
@@ -1968,11 +2017,11 @@ namespace VibeLor.VS2022
                     run.Foreground = SyntaxKeyword;
                     run.FontWeight = FontWeights.SemiBold;
                 }
-                target.Inlines.Add(run);
+                inlines.Add(run);
                 pos = m.Index + m.Length;
             }
             if (pos < code.Length)
-                target.Inlines.Add(new Run(code.Substring(pos)));
+                inlines.Add(new Run(code.Substring(pos)));
         }
 
         private static bool IsMarkdownHeading(string line, out string headingText)
@@ -1989,23 +2038,23 @@ namespace VibeLor.VS2022
             return false;
         }
 
-        private void AddInlineMarkdown(TextBlock target, string text)
+        private void AddInlineMarkdown(InlineCollection inlines, string text)
         {
             foreach (var rawLine in text.Replace("\r\n", "\n").Split('\n'))
             {
                 string line;
                 bool heading = IsMarkdownHeading(rawLine, out line);
-                AddBoldAndCode(target, line, heading);
-                target.Inlines.Add(new LineBreak());
+                AddBoldAndCode(inlines, line, heading);
+                inlines.Add(new LineBreak());
             }
-            if (target.Inlines.Count > 0)
+            if (inlines.Count > 0)
             {
-                var last = target.Inlines.LastInline;
-                if (last is LineBreak) target.Inlines.Remove(last);
+                var last = inlines.LastInline;
+                if (last is LineBreak) inlines.Remove(last);
             }
         }
 
-        private void AddBoldAndCode(TextBlock target, string line, bool heading)
+        private void AddBoldAndCode(InlineCollection inlines, string line, bool heading)
         {
             int pos = 0;
             while (pos < line.Length)
@@ -2018,23 +2067,23 @@ namespace VibeLor.VS2022
                 else if (codeAt >= 0) { next = codeAt; }
                 if (next < 0)
                 {
-                    target.Inlines.Add(MakeRun(line.Substring(pos), heading, false, false));
+                    inlines.Add(MakeRun(line.Substring(pos), heading, false, false));
                     return;
                 }
                 if (next > pos)
-                    target.Inlines.Add(MakeRun(line.Substring(pos, next - pos), heading, false, false));
+                    inlines.Add(MakeRun(line.Substring(pos, next - pos), heading, false, false));
                 if (isBold)
                 {
                     int end = line.IndexOf("**", next + 2, StringComparison.Ordinal);
-                    if (end < 0) { target.Inlines.Add(MakeRun(line.Substring(next), heading, false, false)); return; }
-                    target.Inlines.Add(MakeRun(line.Substring(next + 2, end - next - 2), heading, true, false));
+                    if (end < 0) { inlines.Add(MakeRun(line.Substring(next), heading, false, false)); return; }
+                    inlines.Add(MakeRun(line.Substring(next + 2, end - next - 2), heading, true, false));
                     pos = end + 2;
                 }
                 else
                 {
                     int end = line.IndexOf('`', next + 1);
-                    if (end < 0) { target.Inlines.Add(MakeRun(line.Substring(next), heading, false, false)); return; }
-                    target.Inlines.Add(MakeRun(line.Substring(next + 1, end - next - 1), heading, false, true));
+                    if (end < 0) { inlines.Add(MakeRun(line.Substring(next), heading, false, false)); return; }
+                    inlines.Add(MakeRun(line.Substring(next + 1, end - next - 1), heading, false, true));
                     pos = end + 1;
                 }
             }

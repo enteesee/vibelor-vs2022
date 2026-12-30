@@ -148,19 +148,27 @@ namespace VibeLor.VS2022
             DockPanel.SetDock(footer, Dock.Bottom);
             root.Children.Add(footer);
 
-            // Nội dung diff (có số dòng + nền tint xanh/đỏ) hoặc mô tả lệnh (xuống dòng để dễ đọc)
-            var text = new TextBlock
-            {
-                FontFamily = Theme.CodeFont,
-                FontSize = 12,
-                LineHeight = 17,
-                TextWrapping = hasDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
-                Padding = new Thickness(10, 8, 10, 8)
-            };
-            Theme.Fg(text, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+            // Nội dung diff (nền tint xanh/đỏ) hoặc mô tả lệnh — chọn/copy
+            // từng đoạn được như text thường (kéo dê + Ctrl+C), chuột phải
+            // có Sao chép đoạn chọn / Sao chép toàn bộ.
+            var text = Theme.SelectableText(12, Theme.CodeFont, 17);
+            text.Padding = new Thickness(10, 8, 10, 8);
+            text.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            text.HorizontalScrollBarVisibility = hasDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
             string shownBody = body.Length > 60000 ? body.Substring(0, 60000) + "\n…(diff quá dài, đã cắt phần hiển thị; thống kê +/− ở trên là của toàn bộ diff)" : body;
-            if (hasDiff) Theme.RenderDiffLines(text, shownBody, false);
-            else text.Text = shownBody;
+            var para = Theme.Para(12);
+            para.LineHeight = 17;
+            if (hasDiff)
+            {
+                Theme.RenderDiffLines(para.Inlines, shownBody, false);
+                int longest = 0;
+                foreach (string line in shownBody.Replace("\r\n", "\n").Split('\n'))
+                    if (line.Length > longest) longest = line.Length;
+                text.Document.PageWidth = Math.Min(24000, longest * 12 * 0.62 + 32);
+            }
+            else para.Inlines.Add(new Run(shownBody));
+            text.Document.Blocks.Add(para);
+            text.ContextMenu = Theme.SelectionCopyMenu(text, () => body, "Sao chép toàn bộ diff");
 
             var card = Theme.Card();
             card.Margin = new Thickness(0);
@@ -168,12 +176,7 @@ namespace VibeLor.VS2022
             card.Background = Theme.CodeBrush;
             card.CornerRadius = new CornerRadius(10);
             card.ContextMenu = Theme.CopyMenu(() => body);
-            card.Child = new ScrollViewer
-            {
-                Content = text,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = hasDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
-            };
+            card.Child = text;
             root.Children.Add(card);
             Content = root;
         }

@@ -700,7 +700,75 @@ def choice_dark():
     c.save("choice-dark.png")
 
 
+# ---------------- Demo chọn/copy từng đoạn trong chat ----------------
+def select_copy_demo():
+    w, h = 560, 500
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Chọn/copy từng đoạn như text thường", 15, semi=True)
+    c.text(54, 34, "Kéo dê bôi đen đoạn cần lấy · Ctrl+C · chuột phải Sao chép đoạn chọn",
+           11.5, c.t["muted"])
+    y = 62
+    card(c, 16, y, w - 32, 252)
+    role(c, 28, y + 10, "VibeLor", ACCENT, "TRẢ LỜI")
+    # đoạn văn với vùng chọn accent phủ từ giữa dòng 1 tới giữa dòng 3
+    lines = [
+        "Nguyên nhân là nút btnExport bị ẩn trong",
+        "ReportForm_Load, nên người dùng không thấy",
+        "để bấm. Tôi đã bật lại nút và gắn sự kiện",
+        "xuất Excel dùng ReportExporter sẵn có.",
+    ]
+    ly = y + 40
+    sel = blend(ACCENT, DARK["card"], 0.55)
+    for i, line in enumerate(lines):
+        if i == 0:
+            x0 = 28 + c.tw("Nguyên nhân là nút ", 12.5)
+            c.d.rectangle([x0 * S, (ly - 1) * S, (28 + c.tw(line, 12.5) + 3) * S, (ly + 17) * S], fill=sel)
+        elif i == 1:
+            c.d.rectangle([28 * S, (ly - 1) * S, (28 + c.tw(line, 12.5) + 3) * S, (ly + 17) * S], fill=sel)
+        elif i == 2:
+            x1 = 28 + c.tw("để bấm. Tôi đã bật lại nút", 12.5)
+            c.d.rectangle([28 * S, (ly - 1) * S, x1 * S, (ly + 17) * S], fill=sel)
+        c.text(28, ly, line, 12.5)
+        ly += 19
+    # code block, chọn riêng một đoạn code
+    cy = ly + 10
+    card(c, 28, cy, w - 56, 104, fill=DARK["code"], radius=8)
+    c.text(38, cy + 7, "csharp", 10.5, c.t["muted"], mono=True)
+    c.rr(w - 66, cy + 6, 9, 9, 2, outline=c.t["muted"])
+    c.rr(w - 70, cy + 10, 9, 9, 2, fill=DARK["code"], outline=c.t["muted"])
+    c.d.line([28 * S, (cy + 26) * S, (w - 28) * S, (cy + 26) * S],
+             fill=c.t["border"], width=S)
+    code = ["btnExport.Visible = true;",
+            "btnExport.Click += BtnExport_Click;",
+            "ReportExporter.ExportToExcel(grid);"]
+    ky = cy + 34
+    for i, line in enumerate(code):
+        if i == 1:
+            c.d.rectangle([36 * S, (ky - 1) * S,
+                           (38 + c.tw(line, 11.5, mono=True)) * S, (ky + 16) * S],
+                          fill=blend(ACCENT, DARK["code"], 0.55))
+        c.text(38, ky, line, 11.5, (190, 220, 255), mono=True)
+        ky += 19
+    # menu chuột phải nổi cạnh vùng chọn
+    mx, my = w - 252, y + 158
+    card(c, mx, my, 224, 76, fill=DARK["input"], radius=8)
+    c.rr(mx + 5, my + 6, 214, 30, 6, fill=blend(ACCENT, DARK["input"], 0.35))
+    c.text(mx + 16, my + 12, "Sao chép đoạn chọn", 12.5, WHITE)
+    c.text(mx + 16, my + 44, "Sao chép toàn bộ tin nhắn", 12.5)
+    yy = y + 268
+    c.text(16, yy, "Kéo qua nhiều đoạn văn trong cùng câu trả lời cũng được;",
+           12, c.t["muted"])
+    c.text(16, yy + 20, "trong code block / chi tiết hành động / diff chọn riêng từng đoạn.",
+           12, c.t["muted"])
+    c.text(16, yy + 48, "Đang bôi đen khi AI còn stream: chữ không bị dựng lại dưới tay,",
+           12, c.t["muted"])
+    c.text(16, yy + 68, "bỏ chọn xong hiển thị tự cập nhật bù.", 12, c.t["muted"])
+    c.save("select-copy-demo.png")
+
+
 chat_dark()
+select_copy_demo()
 chat_light()
 action_demo()
 composer_demo()
