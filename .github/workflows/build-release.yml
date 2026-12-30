@@ -93,8 +93,21 @@ jobs:
           foreach ($need in @('Ctrl+Alt+Shift+I', 'Ctrl+Alt+Shift+Space')) {
             if ($vsct -notmatch [regex]::Escape($need)) { throw "vsct thiếu phím tắt '$need'" }
           }
-          # Version manifest và InstalledProductRegistration phải khớp nhau
+          # Identity Language phải là culture hợp lệ (en-US): "neutral" làm build trên
+          # VS2022 17.9.5 chết GetDeploymentPathFromVsixManifest "neutral is an invalid
+          # culture identifier" (dính thật khi user tự build từ code git, bản 1.2.10).
           $manifest = Get-Content src/VibeLor.VS2022/source.extension.vsixmanifest -Raw
+          if ($manifest -match 'Language="neutral"') {
+            throw 'vsixmanifest Identity Language="neutral" không hợp lệ trên VS2022 17.9.5 — phải là Language="en-US"'
+          }
+          if ($manifest -notmatch 'Identity[^>]*Language="en-US"') {
+            throw 'vsixmanifest Identity thiếu Language="en-US"'
+          }
+          $pkgScript = Get-Content scripts/package-vsix.py -Raw
+          if ($pkgScript -match 'Language="neutral"') {
+            throw 'scripts/package-vsix.py còn Language="neutral" — phải là Language="en-US"'
+          }
+          # Version manifest và InstalledProductRegistration phải khớp nhau
           $package = Get-Content src/VibeLor.VS2022/Package.cs -Raw
           $mv = [regex]::Match($manifest, 'Identity[^>]*Version="([0-9.]+)"').Groups[1].Value
           $pv = [regex]::Match($package, 'InstalledProductRegistration\([^)]*"([0-9.]+)"\)').Groups[1].Value

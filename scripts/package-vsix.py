@@ -30,7 +30,7 @@ VERSION = re.search(r'Identity[^>]*Version="([0-9.]+)"', _SRC_MANIFEST).group(1)
 MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Id="VibeLor.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="{VERSION}" Language="neutral" Publisher="Enteesee" />
+    <Identity Id="VibeLor.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="{VERSION}" Language="en-US" Publisher="Enteesee" />
     <DisplayName>VibeLor for Visual Studio 2022</DisplayName>
     <Description>Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ): chat, agent sửa/tạo file có duyệt diff, build/test, terminal, gợi ý code inline, skill định hướng model yếu, ít token. Riêng tư: chỉ gọi Base URL bạn nhập, key mã hóa DPAPI, không telemetry.</Description>
     <MoreInfo>https://github.com/enteesee/vibelor-vs2022</MoreInfo>
