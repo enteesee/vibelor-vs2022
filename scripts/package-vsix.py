@@ -3,9 +3,10 @@
 Trên Windows/VS2022, MSBuild tự đóng VSIX chuẩn, không cần script này.
 Lưu ý: bản đóng ngoài Windows không có Menus.ctmenu biên dịch từ VSCT
 (VSCT.exe cần Windows), nên menu Tools/chuột phải có thể không hiện;
-tool window vẫn mở được qua View > Other Windows sau khi package autoload.
+KHÔNG dùng script này để release cho user: thiếu Menus.ctmenu là cài xong không thấy menu/tool.
 Bản release chính thức build bằng GitHub Actions windows-latest."""
 import pathlib
+import re
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -23,10 +24,13 @@ BIN = next((d for d in _CANDIDATES if (d / "VibeLor.VS2022.dll").exists()),
 OUT = ROOT / "release"
 OUT.mkdir(exist_ok=True)
 
-MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
+_SRC_MANIFEST = (ROOT / "src/VibeLor.VS2022/source.extension.vsixmanifest").read_text(encoding="utf-8")
+VERSION = re.search(r'Identity[^>]*Version="([0-9.]+)"', _SRC_MANIFEST).group(1)
+
+MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
   <Metadata>
-    <Identity Id="VibeLor.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="1.0.0" Language="vi-VN" Publisher="Enteesee" />
+    <Identity Id="VibeLor.VS2022.5a8ccbe0-6532-4212-92d5-7fdb73dad0be" Version="{VERSION}" Language="neutral" Publisher="Enteesee" />
     <DisplayName>VibeLor for Visual Studio 2022</DisplayName>
     <Description>Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ): chat, agent sửa/tạo file có duyệt diff, build/test, terminal, gợi ý code inline, skill định hướng model yếu, ít token. Riêng tư: chỉ gọi Base URL bạn nhập, key mã hóa DPAPI, không telemetry.</Description>
     <MoreInfo>https://github.com/enteesee/vibelor-vs2022</MoreInfo>
@@ -38,7 +42,7 @@ MANIFEST = """<?xml version="1.0" encoding="utf-8"?>
     <InstallationTarget Id="Microsoft.VisualStudio.Enterprise" Version="[17.0,18.0)"><ProductArchitecture>amd64</ProductArchitecture></InstallationTarget>
   </Installation>
   <Dependencies>
-    <Dependency Id="Microsoft.Framework.NDP" DisplayName="Microsoft .NET Framework" Version="[4.7.2,)" />
+    <Dependency Id="Microsoft.Framework.NDP" DisplayName="Microsoft .NET Framework" Version="[4.8,)" />
   </Dependencies>
   <Prerequisites>
     <Prerequisite Id="Microsoft.VisualStudio.Component.CoreEditor" Version="[17.0,18.0)" DisplayName="Visual Studio core editor" />
@@ -63,6 +67,11 @@ def main():
     vsix_path = OUT / "VibeLor.VS2022.vsix"
     files = ["VibeLor.VS2022.dll", "VibeLor.Core.dll", "Newtonsoft.Json.dll",
              "VibeLor.VS2022.pkgdef"]
+    dll = BIN / "VibeLor.VS2022.dll"
+    if dll.exists():
+        raw = dll.read_bytes()
+        if b"Menus.ctmenu" not in raw and "Menus.ctmenu".encode("utf-16-le") not in raw:
+            raise SystemExit("DLL thiếu Menus.ctmenu (chưa build bằng MSBuild VS2022) — đóng VSIX lúc này cài xong không thấy menu/tool. Dùng release CI Windows.")
     with zipfile.ZipFile(vsix_path, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("extension.vsixmanifest", MANIFEST)
         z.writestr("[Content_Types].xml", CONTENT_TYPES)

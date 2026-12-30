@@ -13,7 +13,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.6")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.7")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -62,6 +62,16 @@ namespace VibeLor.VS2022
             {
                 LogLoadError(appDir, ex);
             }
+            if (commandService == null)
+            {
+                // Thử lấy lại một lần + ghi log thay vì chết lặng không menu
+                try { commandService = await GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService; }
+                catch (Exception ex) { LogLoadError(appDir, ex); }
+                if (commandService == null)
+                    LogLoadError(appDir, new Exception("IMenuCommandService null sau 2 lần thử — menu VibeLor có thể không hiện, View > Other Windows vẫn mở được tool window."));
+            }
+            // Tool window dựng trước package init (orphan) thì gắn settings/host thật vào
+            if (Chat != null) Chat.AttachPackage(Storage, Settings, Host);
             if (commandService != null)
             {
                 AddCommand(commandService, CommandIds.ShowToolWindow, (s, e) => ShowToolWindow());
@@ -120,7 +130,12 @@ namespace VibeLor.VS2022
             string prompt = instruction;
             if (!string.IsNullOrEmpty(file)) prompt += "\nFile: " + file;
             if (!string.IsNullOrEmpty(selected)) prompt += "\n```\n" + selected + "\n```";
-            if (Chat != null)
+            if (Chat == null)
+            {
+                System.Windows.MessageBox.Show("VibeLor chưa sẵn sàng. Mở View > Other Windows > VibeLor rồi thử lại.",
+                    "VibeLor", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
+                return;
+            }
             {
                 var task = Chat.SendPromptAsync(prompt);
                 var ignored = task.ContinueWith(t => { var ex = t.Exception; }, CancellationToken.None,

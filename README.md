@@ -54,8 +54,8 @@ Agent gọi tool thật, không chỉ nói miệng:
 
 ### Trong editor
 - Chuột phải đoạn code đang chọn: **Giải thích / Sửa lỗi / Refactor / Viết test**.
-- **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Space`.
-- Mở trợ lý: **View > Other Windows > VibeLor**, **Tools > VibeLor** hoặc `Ctrl+Alt+I`.
+- **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Shift+Space`.
+- Mở trợ lý: **View > Other Windows > VibeLor**, **Tools > VibeLor** hoặc `Ctrl+Alt+Shift+I`.
 
 ### Skill định hướng Qwen 3.8 theo mô hình Cline / Continue (ít token)
 Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh bởi skill quá dài:
@@ -75,7 +75,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 
 1. Vào **GitHub Releases** của repo này, tải `VibeLor.VS2022-x64.zip`, giải nén.
 2. Đóng Visual Studio 2022, double-click `VibeLor.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
-3. Mở lại VS2022: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+I`).
+3. Mở lại VS2022: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+Shift+I`).
 4. Bấm **Cài đặt**, nhập Base URL + API key + model (ví dụ `qwen3.8-flash`), **Kiểm tra kết nối**, **Lưu**.
 5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"*.
 
@@ -116,11 +116,13 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 ### Xử lý sự cố thường gặp
 - **"VibeLorPackage did not load correctly"**: bản cũ (≤1.2.3) biên dịch với SDK 17.14 nên đòi `Microsoft.VisualStudio.Threading` 17.14.0.0 — VS2022 bản thấp hơn không có, package không load được (build cũng báo thiếu Threading 17.14). Từ 1.2.4 SDK pin baseline 17.0, chạy mọi VS2022 17.x, không cần tự cài thêm NuGet Threading. Gỡ bản cũ trong **Extensions > Manage Extensions** rồi cài bản mới; còn lỗi thì xem `%AppData%\VibeLor\VS2022\package-load.log` và `ActivityLog.xml` (mở VS bằng `devenv /log`).
 - **VSIX thiếu `Newtonsoft.Json.dll`** (CI báo "VSIX thiếu 'Newtonsoft.Json.dll'"): bản ≤1.2.4 dựa vào metadata `ForceIncludeInVSIX` mà `Microsoft.VsSDK.targets` bản cũ (BuildTools 17.1) không đọc, nên DLL bị `SuppressFromVsix` loại khỏi VSIX. Từ 1.2.5 csproj tự chèn DLL vào VSIX sau `GetVsixSourceItems`, không phụ thuộc phiên bản targets. Máy đã build bản thiếu DLL phải **Clean/Rebuild** (hoặc xóa `src\VibeLor.VS2022\bin\Release`) trước khi build lại — build tăng dần có thể giữ VSIX cũ.
-- **Cài xong không thấy tool đâu cả** (không có View > Other Windows > VibeLor, Tools > VibeLor, chuột phải editor, `Ctrl+Alt+I` cũng không ăn): bản ≤1.2.5 thiếu `VSPackage.resx` nên bảng lệnh `Menus.ctmenu` không vào đúng `VSPackage.resources`, đồng thời mã menu Tools/editor ghi sai số nên shell lặng lẽ bỏ qua. Từ 1.2.6 đã sửa cả hai và có mục View > Other Windows > VibeLor. Gỡ bản cũ trong **Extensions > Manage Extensions**, cài bản mới; tự build từ code thì **Clean/Rebuild** trước (build tăng dần có thể giữ DLL/VSIX cũ).
+- **Cài xong không thấy tool đâu cả** (không có View > Other Windows > VibeLor, Tools > VibeLor, chuột phải editor, `Ctrl+Alt+Shift+I` cũng không ăn): bản ≤1.2.5 thiếu `VSPackage.resx` nên bảng lệnh `Menus.ctmenu` không vào đúng `VSPackage.resources`, đồng thời mã menu Tools/editor ghi sai số nên shell lặng lẽ bỏ qua. Từ 1.2.6 đã sửa cả hai và có mục View > Other Windows > VibeLor. Gỡ bản cũ trong **Extensions > Manage Extensions**, cài bản mới; tự build từ code thì **Clean/Rebuild** trước (build tăng dần có thể giữ DLL/VSIX cũ).
 - **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.
 - **Model trả lời mà không gọi tool**: tắt **Native tool-calling** để dùng JSON fallback, hoặc đổi model hỗ trợ tools tốt hơn.
 - **Agent chạm giới hạn bước/token**: tăng **Số bước agent tối đa** / **Max output tokens**, hoặc nhắn "tiếp tục".
-- **Diff duyệt hiện sai/khó đọc**: phóng to hộp duyệt (kéo góc), diff có số dòng và nền màu; từ chối (Esc) rồi bảo agent sửa hẹp lại.
+- **Diff duyệt hiện sai/khó đọc**: phóng to hộp duyệt (kéo góc), diff có nền màu; từ chối (Esc) rồi bảo agent sửa hẹp lại.
+- **Phím tắt**: mở VibeLor là `Ctrl+Alt+Shift+I`, gợi ý inline thủ công là `Ctrl+Alt+Shift+Space`. Không dùng `Ctrl+Alt+I` (trùng Debug.Immediate của VS) và `Ctrl+Alt+Space` (trùng Edit.ToggleCompletionMode). Nếu profile/extension khác của bạn đã chiếm tổ hợp mới, đổi trong **Tools > Options > Environment > Keyboard** (tìm `VibeLor`).
+- **Bản 1.2.7 sửa thêm**: Plan/Chat bị khóa tool ở tầng thực thi (model bịa tool ghi/xóa/lệnh cũng bị chặn), chặn symlink/junction thoát workspace, chặn đọc/@mention file nhạy cảm (`.env`, `*.key`, `*.pem`…), mật khẩu proxy + header phụ mã hóa DPAPI như API key, ghi settings/session atomic + sao lưu file hỏng thay vì reset mất key, nút Dừng dừng cả stream treo và terminal/build (kill cả cây tiến trình), hủy giữa vòng tool không làm hỏng lịch sử, lỗi SSE/gateway hiện rõ thay vì trả lời rỗng, tool window dựng trước package vẫn gắn đúng settings/host, ghost text inline tách riêng từng editor, Enter không duyệt xóa file/chạy lệnh, khóa đổi mode/duyệt/cài đặt/lịch sử khi agent đang chạy, Undo/Checkpoint hỏi xác nhận, build script pin đúng VS2022 17.x + Rebuild + kiểm ruột VSIX.
 
 ## So sánh trung thực với Cline / Continue / Copilot
 
@@ -174,7 +176,7 @@ skills/                Skill .md đóng kèm
 docs/images/           Ảnh minh họa giao diện (dựng lại từ code UI, không phải screenshot VS thật)
 tests/VibeLor.Tests/   Test lõi (chạy được cả Linux/Windows)
 scripts/build.ps1      Build trên Windows/VS2022
-scripts/package-vsix.py  Đóng VSIX ngoài Windows (bản dự phòng)
+scripts/package-vsix.py  Đóng VSIX ngoài Windows (chỉ dự phòng, thiếu Menus.ctmenu thì script tự chặn; release chính thức là CI Windows)
 scripts/render-ui-images.py  Dựng lại ảnh minh họa docs/images từ layout/màu/chữ code UI
 .github/workflows/     CI Windows build VSIX + GitHub Release zip x64 khi push tag v*
 ```
@@ -185,11 +187,11 @@ scripts/render-ui-images.py  Dựng lại ảnh minh họa docs/images từ layo
 dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
-Hơn 50 test lõi: chuẩn hóa URL, candidate fallback + scrub secret/redirect, diff, tạo/sửa/đọc/tìm file, chặn đường dẫn ngoài workspace, terminal, undo, checkpoint nhiều file, duyệt từ chối, parse JSON tool-call, chọn skill mô hình Core + tối đa 1 specialist + metadata catalog + skill user tự thêm + seed đồng bộ, luật dự án `AGENTS.md`/`.vibelor/rules`, `@file`/`@folder`, lưu key không dạng rõ, session.
+Hơn 70 test lõi: chuẩn hóa URL, candidate fallback + scrub secret/redirect, diff, tạo/sửa/đọc/tìm file, chặn đường dẫn ngoài workspace, terminal, undo, checkpoint nhiều file, duyệt từ chối, parse JSON tool-call, chọn skill mô hình Core + tối đa 1 specialist + metadata catalog + skill user tự thêm + seed đồng bộ, luật dự án `AGENTS.md`/`.vibelor/rules`, `@file`/`@folder`, lưu key không dạng rõ, session.
 
 ## Giới hạn thật (đọc trước khi kỳ vọng)
 
-- Chưa nghiệm thu trên máy công ty thật: gateway/Qwen nội bộ, proxy/CA nội bộ và Visual Studio 2022 Professional của bạn là bước kiểm chứng cuối. Lõi + extension đã build thật và test tự động đạt; menu VSCT chỉ biên dịch đúng trên Windows (CI/release); mở tool window qua View > Other Windows > VibeLor, Tools > VibeLor hoặc `Ctrl+Alt+I`.
+- Chưa nghiệm thu trên máy công ty thật: gateway/Qwen nội bộ, proxy/CA nội bộ và Visual Studio 2022 Professional của bạn là bước kiểm chứng cuối. Lõi + extension đã build thật và test tự động đạt; menu VSCT chỉ biên dịch đúng trên Windows (CI/release); mở tool window qua View > Other Windows > VibeLor, Tools > VibeLor hoặc `Ctrl+Alt+Shift+I`.
 - Ảnh giao diện trong README là ảnh minh họa dựng lại từ code UI, không phải screenshot Visual Studio thật; màu sắc thật phụ thuộc theme VS và font Segoe UI/Consolas trên máy bạn.
 - Chất lượng code do model quyết định phần lớn: Qwen 3.8 Flash yếu hơn Claude/GPT, skill + build/test tự sửa giúp giảm lỗi nhưng không biến model yếu thành model mạnh. Thay model ngon hơn chỉ đổi tên model trong Cài đặt.
 - Gợi ý inline tốn token theo mỗi lần gõ, mặc định tắt; chất lượng không bằng Copilot.

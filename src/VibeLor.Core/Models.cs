@@ -98,6 +98,7 @@ namespace VibeLor.Core
     {
         public string Path;
         public string OldContent; // null = file mới
+        public byte[] OldBytes; // byte gốc (giữ BOM/encoding khi undo/checkpoint)
         public string NewContent;
         public bool Deleted;
         public bool Applied;

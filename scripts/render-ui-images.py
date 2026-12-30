@@ -159,7 +159,7 @@ def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed=""):
                12.5, blend(c.t["text"], c.t["bg"], 0.45))
     bw = c.tw("Gửi", 12.5, semi=True) + 28
     button(c, w - 10 - 12 - bw, y + 32, "Gửi", primary=True, pad=14, disabled=(not typed))
-    c.text(22, y + 62, "Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+I mở VibeLor",
+    c.text(22, y + 62, "Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+Shift+I mở VibeLor",
            11, c.t["muted"])
     c.d.ellipse([12 * S, (y + 96) * S, 20 * S, (y + 104) * S], fill=dot)
     c.text(26, y + 92, status, 11.5, c.t["muted"])

@@ -15,8 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup MSBuild
+      - name: Setup MSBuild (pin VS2022 17.x)
         uses: microsoft/setup-msbuild@v2
+        with:
+          vs-version: "[17.0,18.0)"
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
@@ -46,7 +48,7 @@ jobs:
 
       # Chặn tái phát lỗi "cài xong không thấy tool đâu" (dính thật VS2022 17.9.5, ≤1.2.5):
       # 1) Thiếu VSPackage.resx MergeWithCTO -> Menus.ctmenu nằm trong _EmptyResource.resources,
-      #    shell không tìm thấy -> không menu Tools/View/chuột phải, Ctrl+Alt+I chết.
+      #    shell không tìm thấy -> không menu Tools/View/chuột phải, phím tắt mở tool chết.
       # 2) Mã menu shell ghi sai số (Tools 0x0088=Help, CodeWin 0x0430=item Solution Explorer)
       #    -> shell lặng lẽ bỏ qua. Giá trị đúng từ vsshlids.h: Tools 0x0085, CodeWin 0x040D,
       #    Other Windows 0x019F.
@@ -73,7 +75,21 @@ jobs:
               throw "VibeLor.vsct thiếu/sai '$need' — menu/tool window sẽ không hiện (xem vsshlids.h)"
             }
           }
-          Write-Host "Menu/tool window guard OK"
+          # Phím tắt không được trùng mặc định VS: Ctrl+Alt+I = Debug.Immediate,
+          # Ctrl+Alt+Space = Edit.ToggleCompletionMode. Đúng phải là bản có Shift.
+          if ($vsct -match 'Ctrl\+Alt\+I"' -or $vsct -match 'Ctrl\+Alt\+Space"') {
+            throw "vsct dùng phím tắt trùng mặc định VS (Ctrl+Alt+I / Ctrl+Alt+Space) — phải là Ctrl+Alt+Shift+I / Ctrl+Alt+Shift+Space"
+          }
+          foreach ($need in @('Ctrl+Alt+Shift+I', 'Ctrl+Alt+Shift+Space')) {
+            if ($vsct -notmatch [regex]::Escape($need)) { throw "vsct thiếu phím tắt '$need'" }
+          }
+          # Version manifest và InstalledProductRegistration phải khớp nhau
+          $manifest = Get-Content src/VibeLor.VS2022/source.extension.vsixmanifest -Raw
+          $package = Get-Content src/VibeLor.VS2022/Package.cs -Raw
+          $mv = [regex]::Match($manifest, 'Identity[^>]*Version="([0-9.]+)"').Groups[1].Value
+          $pv = [regex]::Match($package, 'InstalledProductRegistration\([^)]*"([0-9.]+)"\)').Groups[1].Value
+          if (-not $mv -or $mv -ne $pv) { throw "Version lệch: manifest=$mv Package.cs=$pv" }
+          Write-Host "Menu/tool window + phím tắt + version guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
       # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.

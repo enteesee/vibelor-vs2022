@@ -5,13 +5,13 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{78161587-5573-40B6-8F12-732CB01779E8}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VibeLor.Core", "src\VibeLor.Core\VibeLor.Core.csproj", "{BA8B4CAC-619E-4321-A126-35330C49CA58}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "VibeLor.Core", "src\VibeLor.Core\VibeLor.Core.csproj", "{BA8B4CAC-619E-4321-A126-35330C49CA58}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VibeLor.VS2022", "src\VibeLor.VS2022\VibeLor.VS2022.csproj", "{3EFFBE57-49A3-4207-99FE-01A1564C66D5}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{C61CEC99-522A-4286-8BA8-1157319DEDF3}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "VibeLor.Tests", "tests\VibeLor.Tests\VibeLor.Tests.csproj", "{E36AC60E-BDD7-4DB5-B54A-CF50C31B3EC5}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "VibeLor.Tests", "tests\VibeLor.Tests\VibeLor.Tests.csproj", "{E36AC60E-BDD7-4DB5-B54A-CF50C31B3EC5}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

@@ -6,7 +6,7 @@
     được merge vào VSPackage.resources trong DLL, shell VS tìm menu ở đó.
     Thiếu file này, build tự dùng Empty.resx dự phòng -> DLL chỉ có _EmptyResource.resources,
     shell không tìm thấy Menus.ctmenu -> cài xong không thấy menu Tools/View/chuột phải,
-    Ctrl+Alt+I cũng chết, dù package load không lỗi (đã dính thật trên VS2022 17.9.5).
+    phím tắt mở tool cũng chết, dù package load không lỗi (đã dính thật trên VS2022 17.9.5).
     File cố ý trống: mọi chuỗi menu nằm trong .vsct.
   -->
   <xsd:schema id="root" xmlns="" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:msdata="urn:schemas-microsoft-com:xml-msdata">

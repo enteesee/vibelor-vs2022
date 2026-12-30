@@ -35,8 +35,9 @@ namespace VibeLor.VS2022
             _storage = storage;
             _testedResolvedBaseUrl = settings.ResolvedBaseUrl ?? "";
             Title = "VibeLor — Cài đặt";
-            Width = 660;
-            Height = 740;
+            var work = SystemParameters.WorkArea;
+            Width = Math.Min(660, Math.Max(440, work.Width - 40));
+            Height = Math.Min(740, Math.Max(420, work.Height - 40));
             MinWidth = 440;
             MinHeight = 420;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -159,7 +160,7 @@ namespace VibeLor.VS2022
             grid.ColumnDefinitions.Add(new ColumnDefinition());
             _maxTokens = GridField(grid, 0, 0, "Max output tokens mỗi lượt", _s.MaxOutputTokens.ToString(CultureInfo.InvariantCulture));
             _context = GridField(grid, 0, 2, "Context window (token)", _s.ContextWindow.ToString(CultureInfo.InvariantCulture));
-            _temperature = GridField(grid, 1, 0, "Temperature", _s.Temperature.ToString("0.0", CultureInfo.InvariantCulture));
+            _temperature = GridField(grid, 1, 0, "Temperature", _s.Temperature.ToString("0.00", CultureInfo.InvariantCulture));
             _maxSteps = GridField(grid, 1, 2, "Số bước agent tối đa", _s.MaxAgentSteps.ToString(CultureInfo.InvariantCulture));
             api.Children.Add(grid);
             _nativeTools = Theme.Check(
@@ -413,18 +414,54 @@ namespace VibeLor.VS2022
             _s.SkillsFolder = draft.SkillsFolder;
         }
 
+        private bool ValidateInputs(out string error)
+        {
+            error = null;
+            if (!ValidateExtraHeaders(out error)) return false;
+            string baseUrl = (_baseUrl.Text ?? "").Trim();
+            Uri uri;
+            if (baseUrl.Length > 0 && (!Uri.TryCreate(baseUrl, UriKind.Absolute, out uri) ||
+                (uri.Scheme != "http" && uri.Scheme != "https")))
+            { error = "Lỗi: Base URL phải là http:// hoặc https:// hợp lệ."; return false; }
+            if (_proxyMode.SelectedIndex == 1)
+            {
+                string proxy = (_proxyUrl.Text ?? "").Trim();
+                if (proxy.Length == 0 || !Uri.TryCreate(proxy, UriKind.Absolute, out uri))
+                { error = "Lỗi: chọn proxy manual thì phải nhập Proxy URL hợp lệ."; return false; }
+            }
+            int n; double d;
+            if (!int.TryParse(_maxTokens.Text.Trim(), out n) || n < 256 || n > 65536)
+            { error = "Lỗi: Max output tokens phải là số 256–65536."; return false; }
+            if (!int.TryParse(_context.Text.Trim(), out n) || n < 8000)
+            { error = "Lỗi: Context window phải là số ≥ 8000."; return false; }
+            if (!double.TryParse((_temperature.Text ?? "").Trim().Replace(',', '.'),
+                    NumberStyles.Float, CultureInfo.InvariantCulture, out d) || d < 0 || d > 2)
+            { error = "Lỗi: Temperature phải là số 0–2."; return false; }
+            if (!int.TryParse(_maxSteps.Text.Trim(), out n) || n < 1 || n > 200)
+            { error = "Lỗi: Số bước agent tối đa phải là số 1–200."; return false; }
+            return true;
+        }
+
         private void OnSaveClick(object sender, RoutedEventArgs e)
         {
             string err;
-            if (!ValidateExtraHeaders(out err))
+            if (!ValidateInputs(out err))
             {
                 SetStatus(err, true);
                 return;
             }
             CancelPendingOp();
-            var draft = BuildDraft();
-            CopyToLive(draft);
-            _storage.SaveSettings(_s);
+            try
+            {
+                var draft = BuildDraft();
+                _storage.SaveSettings(draft); // lưu bản draft trước, lỗi thì settings đang chạy không bị đổi nửa vời
+                CopyToLive(draft);
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Không lưu được cài đặt: " + ex.Message, true);
+                return;
+            }
             DialogResult = true;
             Close();
         }
@@ -432,7 +469,7 @@ namespace VibeLor.VS2022
         private async Task TestAsync()
         {
             string err;
-            if (!ValidateExtraHeaders(out err)) { SetStatus(err, true); return; }
+            if (!ValidateInputs(out err)) { SetStatus(err, true); return; }
             CancelPendingOp();
             var cts = new CancellationTokenSource();
             _opCts = cts;
@@ -464,7 +501,7 @@ namespace VibeLor.VS2022
         private async Task LoadModelsAsync()
         {
             string err;
-            if (!ValidateExtraHeaders(out err)) { SetStatus(err, true); return; }
+            if (!ValidateInputs(out err)) { SetStatus(err, true); return; }
             CancelPendingOp();
             var cts = new CancellationTokenSource();
             _opCts = cts;

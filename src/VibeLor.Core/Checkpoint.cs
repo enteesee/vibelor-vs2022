@@ -22,60 +22,99 @@ namespace VibeLor.Core
     /// Thêm ".vibelor/" vào .gitignore của repo người dùng để không commit checkpoint.</summary>
     public class CheckpointManager
     {
-        private readonly string _root;
+        private readonly Func<string> _rootOf;
         private readonly Func<string, string> _resolve; // rel -> full, đã kẹp trong workspace
         private string _activeId;
+        private string _activeLabel;
+        private string _activeRoot;
         private readonly HashSet<string> _recorded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public string ActiveId { get { return _activeId; } }
-        public string StoreDir { get { return Path.Combine(_root, ".vibelor", "checkpoints"); } }
+        public string StoreDir { get { return Path.Combine(_rootOf(), ".vibelor", "checkpoints"); } }
 
-        public CheckpointManager(string workspaceRoot, Func<string, string> resolvePath)
+        public CheckpointManager(Func<string> workspaceRoot, Func<string, string> resolvePath)
         {
-            _root = workspaceRoot;
+            _rootOf = workspaceRoot;
             _resolve = resolvePath;
         }
+
+        // Tương thích ngược cho caller/test cũ truyền root cố định.
+        public CheckpointManager(string workspaceRoot, Func<string, string> resolvePath)
+            : this(() => workspaceRoot, resolvePath) { }
 
         /// <summary>Bắt đầu checkpoint mới (gọi đầu mỗi lượt agent). Chưa ghi file nào cho tới
         /// lần sửa đầu tiên — lượt chỉ đọc thì không để lại rác (manifest rỗng bị dọn khi restore/list).</summary>
         public string Begin(string label)
         {
+            // Chỉ ghi nhận ý định: thư mục/manifest/prune chỉ tạo khi sửa file đầu tiên,
+            // lượt chỉ-đọc không xóa checkpoint cũ và không để rác.
             _activeId = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            _activeLabel = label ?? "";
+            try { _activeRoot = _rootOf(); } catch { _activeRoot = null; }
             _recorded.Clear();
-            string dir = Path.Combine(StoreDir, _activeId);
-            Directory.CreateDirectory(dir);
-            WriteManifest(dir, label ?? "", new JArray());
-            Prune(20);
             return _activeId;
+        }
+
+        private string ActiveStoreDir
+        {
+            get { return Path.Combine(_activeRoot ?? _rootOf(), ".vibelor", "checkpoints"); }
+        }
+
+        private void EnsureGitignore()
+        {
+            try
+            {
+                string root = _activeRoot ?? _rootOf();
+                if (!Directory.Exists(Path.Combine(root, ".git"))) return;
+                string gi = Path.Combine(root, ".gitignore");
+                string text = File.Exists(gi) ? File.ReadAllText(gi) : "";
+                foreach (var line in text.Split('\n'))
+                    if (line.Trim().TrimEnd('/') == ".vibelor") return;
+                File.AppendAllText(gi, (text.Length > 0 && !text.EndsWith("\n") ? "\n" : "") + ".vibelor/\n");
+            }
+            catch { }
         }
 
         /// <summary>Ghi bản gốc của file sắp bị sửa/xóa (chỉ lần đầu trong checkpoint).
         /// relPath tương đối workspace, oldContent null = file chưa tồn tại.</summary>
         public void RecordBeforeChange(string relPath, string oldContent)
         {
-            if (_activeId == null || string.IsNullOrEmpty(relPath)) return;
-            if (!_recorded.Add(relPath)) return;
-            try
+            RecordBeforeChangeBytes(relPath,
+                oldContent == null ? null : new UTF8Encoding(false).GetBytes(oldContent));
+        }
+
+        /// <summary>Ghi byte gốc trước khi sửa. Lỗi ghi checkpoint THROW để chặn sửa file:
+        /// thà không sửa còn hơn sửa mà không khôi phục được.</summary>
+        public void RecordBeforeChangeBytes(string relPath, byte[] oldBytes)
+        {
+            if (string.IsNullOrEmpty(relPath)) return;
+            if (_activeId == null) Begin("");
+            if (_recorded.Contains(relPath)) return;
+            string dir = Path.Combine(ActiveStoreDir, _activeId);
+            Directory.CreateDirectory(dir);
+            EnsureGitignore();
+            string manifestPath = Path.Combine(dir, "manifest.json");
+            JObject manifest;
+            if (File.Exists(manifestPath)) manifest = ReadManifest(dir);
+            else { WriteManifest(dir, _activeLabel ?? "", new JArray()); manifest = ReadManifest(dir); Prune(20); }
+            var files = (JArray)manifest["files"];
+            string blob = null;
+            if (oldBytes != null)
             {
-                string dir = Path.Combine(StoreDir, _activeId);
-                Directory.CreateDirectory(dir);
-                var manifest = ReadManifest(dir);
-                var files = (JArray)manifest["files"];
-                string blob = null;
-                if (oldContent != null)
-                {
-                    blob = files.Count.ToString("D4") + ".blob";
-                    File.WriteAllText(Path.Combine(dir, blob), oldContent, new UTF8Encoding(false));
-                }
-                files.Add(new JObject
-                {
-                    ["path"] = relPath,
-                    ["existed"] = oldContent != null,
-                    ["blob"] = blob
-                });
-                File.WriteAllText(Path.Combine(dir, "manifest.json"), manifest.ToString(Formatting.None));
+                blob = files.Count.ToString("D4") + ".blob";
+                File.WriteAllBytes(Path.Combine(dir, blob), oldBytes);
             }
-            catch { /* checkpoint lỗi không được chặn việc sửa file */ }
+            files.Add(new JObject
+            {
+                ["path"] = relPath,
+                ["existed"] = oldBytes != null,
+                ["blob"] = blob
+            });
+            string tmp = manifestPath + ".tmp";
+            File.WriteAllText(tmp, manifest.ToString(Formatting.None));
+            if (File.Exists(manifestPath)) File.Replace(tmp, manifestPath, null);
+            else File.Move(tmp, manifestPath);
+            _recorded.Add(relPath);
         }
 
         public List<CheckpointInfo> List()
@@ -113,8 +152,12 @@ namespace VibeLor.Core
                 if (all.Count == 0) throw new Exception("Chưa có checkpoint nào để khôi phục.");
                 id = all[0].Id;
             }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(id, @"^[\w\-]+$"))
+                throw new Exception("Checkpoint id không hợp lệ: " + id);
             string dir = Path.Combine(StoreDir, id);
             if (!Directory.Exists(dir)) throw new Exception("Không thấy checkpoint " + id + ".");
+            if (File.Exists(Path.Combine(dir, "restored.txt")))
+                throw new Exception("Checkpoint này đã khôi phục rồi. Chạy agent lượt mới để tạo checkpoint mới.");
             var manifest = ReadManifest(dir);
             var restored = new List<string>();
             foreach (var f in (JArray)manifest["files"])
@@ -128,13 +171,16 @@ namespace VibeLor.Core
                 }
                 else
                 {
-                    string blob = (string)f["blob"];
-                    string content = File.ReadAllText(Path.Combine(dir, blob));
+                    string blob = Path.GetFileName((string)f["blob"] ?? "");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(blob, @"^\d{4}\.blob$"))
+                        throw new Exception("Manifest checkpoint hỏng (blob không hợp lệ): " + rel);
+                    byte[] bytes = File.ReadAllBytes(Path.Combine(dir, blob));
                     Directory.CreateDirectory(Path.GetDirectoryName(full));
-                    File.WriteAllText(full, content, new UTF8Encoding(false));
+                    File.WriteAllBytes(full, bytes);
                 }
                 restored.Add(rel);
             }
+            try { File.WriteAllText(Path.Combine(dir, "restored.txt"), DateTime.Now.ToString("o")); } catch { }
             if (id == _activeId) { _activeId = null; _recorded.Clear(); }
             return restored;
         }
@@ -148,6 +194,7 @@ namespace VibeLor.Core
                 dirs.Sort(StringComparer.OrdinalIgnoreCase); // id bắt đầu bằng timestamp
                 while (dirs.Count > keep)
                 {
+                    if (Path.GetFileName(dirs[0]) == _activeId) { dirs.RemoveAt(0); continue; }
                     try { Directory.Delete(dirs[0], true); } catch { }
                     dirs.RemoveAt(0);
                 }

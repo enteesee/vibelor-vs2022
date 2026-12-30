@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -17,8 +18,9 @@ namespace VibeLor.VS2022
             bool isDelete = change != null && change.Deleted;
             bool hasDiff = change != null && !string.IsNullOrEmpty(change.Diff);
             Title = "VibeLor — Duyệt thay đổi";
-            Width = 880;
-            Height = 580;
+            var work = SystemParameters.WorkArea;
+            Width = Math.Min(880, Math.Max(420, work.Width - 40));
+            Height = Math.Min(580, Math.Max(320, work.Height - 40));
             MinWidth = 420;
             MinHeight = 320;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -99,10 +101,12 @@ namespace VibeLor.VS2022
             // Footer: gợi ý phím + nút
             var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            bool dangerous = isDelete || toolName == "run_terminal";
             var reject = Theme.Button("Từ chối");
             reject.IsCancel = true;
-            var accept = Theme.Button(isDelete ? "Xóa file" : "Áp dụng", true);
-            accept.IsDefault = true;
+            reject.IsDefault = dangerous; // Enter không được duyệt xóa/chạy lệnh
+            var accept = Theme.Button(isDelete ? "Xóa file" : toolName == "run_terminal" ? "Chạy lệnh" : "Áp dụng", true);
+            accept.IsDefault = !dangerous;
             accept.Margin = new Thickness(0);
             if (isDelete) { accept.Background = Theme.Danger; accept.BorderBrush = Theme.Danger; }
             reject.Click += (s, e) => { Approved = false; Close(); };
@@ -111,7 +115,7 @@ namespace VibeLor.VS2022
             buttons.Children.Add(accept);
             DockPanel.SetDock(buttons, Dock.Right);
             footer.Children.Add(buttons);
-            var keys = Theme.Text("Enter = " + (isDelete ? "xóa" : "áp dụng") + " · Esc = từ chối", 11.5, false, true);
+            var keys = Theme.Text(dangerous ? "Bấm nút để xác nhận · Enter/Esc = từ chối" : "Enter = áp dụng · Esc = từ chối", 11.5, false, true);
             keys.VerticalAlignment = VerticalAlignment.Center;
             keys.Margin = new Thickness(0, 0, 10, 0);
             footer.Children.Add(keys);
@@ -128,8 +132,9 @@ namespace VibeLor.VS2022
                 Padding = new Thickness(10, 8, 10, 8)
             };
             Theme.Fg(text, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-            if (hasDiff) Theme.RenderDiffLines(text, body, true);
-            else text.Text = body;
+            string shownBody = body.Length > 60000 ? body.Substring(0, 60000) + "\n…(diff quá dài, đã cắt phần hiển thị; thống kê +/− ở trên là của toàn bộ diff)" : body;
+            if (hasDiff) Theme.RenderDiffLines(text, shownBody, false);
+            else text.Text = shownBody;
 
             var card = Theme.Card();
             card.Margin = new Thickness(0);

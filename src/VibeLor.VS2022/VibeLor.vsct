@@ -57,8 +57,10 @@
     </CommandPlacement>
   </CommandPlacements>
   <KeyBindings>
-    <KeyBinding guid="guidCommandSet" id="ShowToolWindow" editor="guidVSStd97" key1="I" mod1="Control Alt"/>
-    <KeyBinding guid="guidCommandSet" id="InlineComplete" editor="guidVSStd97" key1="Space" mod1="Control Alt"/>
+    <!-- Ctrl+Alt+I trùng Debug.Immediate, Ctrl+Alt+Space trùng Edit.ToggleCompletionMode của VS2022
+         nên dùng thêm Shift: Ctrl+Alt+Shift+I / Ctrl+Alt+Shift+Space (không có trong phím tắt mặc định VS). -->
+    <KeyBinding guid="guidCommandSet" id="ShowToolWindow" editor="guidVSStd97" key1="I" mod1="Control Alt Shift"/>
+    <KeyBinding guid="guidCommandSet" id="InlineComplete" editor="guidVSStd97" key1="Space" mod1="Control Alt Shift"/>
   </KeyBindings>
   <Symbols>
     <GuidSymbol name="guidPackage" value="{99ca73e9-0cc6-41ff-8c96-0c55042b7289}"/>

@@ -101,7 +101,7 @@
          Bảng lệnh Menus.ctmenu được merge vào VSPackage.resources trong DLL, shell VS
          tìm menu ở đó. Thiếu file này build tự dùng Empty.resx dự phòng
          (_EmptyResource.resources), shell không thấy Menus.ctmenu -> cài xong không
-         thấy menu Tools/View > Other Windows/chuột phải, Ctrl+Alt+I cũng chết, dù
+         thấy menu Tools/View > Other Windows/chuột phải, phím tắt mở tool cũng chết, dù
          package load không lỗi (đã dính thật trên VS2022 17.9.5, bản ≤1.2.5).
          Đừng xóa/đổi tên file này. -->
     <EmbeddedResource Include="VSPackage.resx">

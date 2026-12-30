@@ -14,7 +14,7 @@ namespace VibeLor.Core
             sb.AppendLine("--- a/" + path);
             sb.AppendLine("+++ b/" + path);
             // LCS theo dòng, giới hạn kích thước để không treo với file lớn
-            if (a.Length > 4000 || b.Length > 4000)
+            if (a.Length > 2000 || b.Length > 2000 || (long)a.Length * b.Length > 4000000)
             {
                 sb.AppendLine("@@ file lớn: " + a.Length + " -> " + b.Length + " dòng (diff rút gọn) @@");
                 int n = Math.Min(a.Length, b.Length);
@@ -45,7 +45,7 @@ namespace VibeLor.Core
             bool gap = false;
             for (int i = 0; i < ops.Count; i++)
             {
-                if (!keep[i]) { if (!gap) { sb.AppendLine("@@ ... @@"); gap = true; } continue; }
+                if (!keep[i]) { if (!gap) { sb.AppendLine("@@ dòng " + (i + 1) + " … @@"); gap = true; } continue; }
                 gap = false;
                 sb.AppendLine(ops[i]);
             }

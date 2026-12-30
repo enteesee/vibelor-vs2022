@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
@@ -312,6 +313,102 @@ class Program
                 !expanded.Contains("KHONG-DUOC-NAP"), expanded);
             string expandedFile = agent.ExpandMentions("xem @mod/A.cs");
             Check("mention-file-still-works", expandedFile.Contains("noi-dung-A"));
+
+            // ---- 1.2.7: Plan/Chat không xuyên tool ghi/xóa/lệnh ----
+            var planSettings = new AiSettings { Mode = AgentMode.Plan };
+            planSettings.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var planTools = new ToolExecutor(planSettings, host, null);
+            var planWrite = planTools.Execute(new ToolCall { Id = "p1", Name = "write_file", ArgumentsJson = "{\"path\":\"plan-evil.txt\",\"content\":\"x\"}" });
+            Check("plan-write-blocked", planWrite.IsError && !File.Exists(Path.Combine(root, "plan-evil.txt")), planWrite.Output);
+            var chatSettings2 = new AiSettings { Mode = AgentMode.Chat };
+            chatSettings2.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var chatRead = new ToolExecutor(chatSettings2, host, null).Execute(
+                new ToolCall { Id = "p2", Name = "read_file", ArgumentsJson = "{\"path\":\"mod/A.cs\"}" });
+            Check("chat-tool-blocked", chatRead.IsError, chatRead.Output);
+
+            // ---- build configuration injection bị chặn ----
+            var injSettings = new AiSettings(); injSettings.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var inj = new ToolExecutor(injSettings, host, null).Execute(new ToolCall
+            { Id = "p3", Name = "build_solution", ArgumentsJson = "{\"configuration\":\"Release & echo PWNED\"}" });
+            Check("build-config-injection-blocked", inj.IsError && inj.Output.Contains("configuration không hợp lệ"), inj.Output);
+
+            // ---- file nhạy cảm không đọc/@mention ----
+            File.WriteAllText(Path.Combine(root, ".env"), "SECRET=khong-duoc-lo");
+            var sensSettings = new AiSettings(); sensSettings.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var sens = new ToolExecutor(sensSettings, host, null).Execute(
+                new ToolCall { Id = "p4", Name = "read_file", ArgumentsJson = "{\"path\":\".env\"}" });
+            Check("read-env-blocked", sens.IsError && !sens.Output.Contains("khong-duoc-lo"), sens.Output);
+            string mentionEnv = new Agent(new AiSettings(), host, null).ExpandMentions("xem @.env");
+            Check("mention-env-blocked", !mentionEnv.Contains("khong-duoc-lo"), mentionEnv);
+
+            // ---- edit giữ CRLF + BOM ----
+            string crlfPath = Path.Combine(root, "crlf.txt");
+            File.WriteAllBytes(crlfPath, new byte[] { 0xEF, 0xBB, 0xBF }
+                .Concat(Encoding.UTF8.GetBytes("dong mot\r\ndong hai\r\n")).ToArray());
+            var crlfSettings = new AiSettings(); crlfSettings.ApplyApprovalPreset(ApprovalMode.FullAuto);
+            var crlfTools = new ToolExecutor(crlfSettings, host, null);
+            var crlfEdit = crlfTools.Execute(new ToolCall { Id = "p5", Name = "edit_file",
+                ArgumentsJson = "{\"path\":\"crlf.txt\",\"old_text\":\"dong hai\",\"new_text\":\"dong 2\"}" });
+            byte[] crlfBytes = File.ReadAllBytes(crlfPath);
+            Check("edit-preserves-crlf-bom", !crlfEdit.IsError && crlfBytes[0] == 0xEF &&
+                Encoding.UTF8.GetString(crlfBytes).Contains("dong 2\r\n"), crlfEdit.Output);
+
+            // ---- checkpoint lượt chỉ-đọc không prune/xóa checkpoint cũ ----
+            int cpBefore = cpTools.Checkpoints.List().Count;
+            cpTools.Checkpoints.Begin("lượt chỉ đọc");
+            Check("checkpoint-readonly-no-prune", cpTools.Checkpoints.List().Count == cpBefore);
+
+            // ---- storage: proxy/header không plaintext, session id traversal chặn ----
+            string appDir2 = Path.Combine(root, "appdata2");
+            var storage2 = new Storage(appDir2,
+                s => Convert.ToBase64String(Encoding.UTF8.GetBytes("enc:" + s)),
+                s => Encoding.UTF8.GetString(Convert.FromBase64String(s)).Substring(4));
+            storage2.SaveSettings(new AiSettings
+            {
+                ApiKey = "key-bi-mat", ProxyUrl = "http://user:proxy-bi-mat@127.0.0.1:8080",
+                ExtraHeadersJson = "{\"X-Token\":\"header-bi-mat\"}"
+            });
+            string settingsRaw = File.ReadAllText(Path.Combine(appDir2, "settings.json"));
+            Check("storage-secrets-not-plaintext", !settingsRaw.Contains("key-bi-mat") &&
+                !settingsRaw.Contains("proxy-bi-mat") && !settingsRaw.Contains("header-bi-mat"), settingsRaw);
+            var roundtrip = storage2.LoadSettings();
+            Check("storage-secrets-roundtrip", roundtrip.ApiKey == "key-bi-mat" &&
+                roundtrip.ProxyUrl.Contains("proxy-bi-mat") && roundtrip.ExtraHeadersJson.Contains("header-bi-mat"));
+            bool traversalBlocked = false;
+            try { storage2.LoadSession("../settings"); } catch { traversalBlocked = true; }
+            Check("session-id-traversal-blocked", traversalBlocked);
+
+            // ---- SSE error object + JSON content-type sai không nuốt im lặng ----
+            var sseErrMock = new MockHandler(req => MockHandler.Sse(
+                "data: {\"error\":{\"message\":\"gateway loi that\"}}\n\n"));
+            string sseErr = "";
+            try
+            {
+                new ApiClient(new AiSettings { BaseUrl = "https://gw.local/v1", Model = "m" }, sseErrMock)
+                    .StreamChatAsync(new List<ChatMessage> { new ChatMessage("user", "hi") }, null, 64, c => { }, CancellationToken.None)
+                    .GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { sseErr = ex.Message; }
+            Check("sse-error-surfaced", sseErr.Contains("gateway loi that"), sseErr);
+
+            var plainJsonMock = new MockHandler(req => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"choices\":[{\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"chao tu gateway\"}]},\"finish_reason\":\"stop\"}]}",
+                    Encoding.UTF8, "text/plain")
+            });
+            string plainText = "";
+            new ApiClient(new AiSettings { BaseUrl = "https://gw.local/v1", Model = "m" }, plainJsonMock)
+                .StreamChatAsync(new List<ChatMessage> { new ChatMessage("user", "hi") }, null, 64,
+                    c => { if (c.Text != null) plainText += c.Text; }, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            Check("json-textplain-content-parts", plainText.Contains("chao tu gateway"), plainText);
+
+            // ---- skill keyword không dấu / latest không khớp test ----
+            Check("skill-keyword-diacritic", SkillLibrary.NormalizeForMatch("Sửa Lỗi") == "sua loi");
+            var latestSel = SkillLibrary.SelectWithMetadata("cập nhật latest version", null);
+            Check("skill-latest-not-test", latestSel.Specialist == null ||
+                !latestSel.Specialist.Id.Contains("test"), latestSel.Specialist != null ? latestSel.Specialist.Id : "none");
         }
         finally
         {

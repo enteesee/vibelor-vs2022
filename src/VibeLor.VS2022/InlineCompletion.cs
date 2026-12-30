@@ -18,27 +18,54 @@ namespace VibeLor.VS2022
     internal static class InlineCompletion
     {
         internal static IWpfTextView ActiveView;
-        internal static string PendingText;
-        internal static SnapshotPoint PendingPoint;
-        internal static bool IsAccepting;
+
+        internal static InlineViewController ControllerOf(IWpfTextView view)
+        {
+            if (view == null || view.IsClosed) return null;
+            InlineViewController controller;
+            return view.Properties.TryGetProperty(typeof(InlineViewController), out controller) ? controller : null;
+        }
 
         public static void TriggerManual()
         {
             var view = ActiveView;
-            if (view == null || view.IsClosed) return;
-            InlineViewController controller;
-            if (view.Properties.TryGetProperty(typeof(InlineViewController), out controller))
-                controller.TriggerNow();
+            var controller = ControllerOf(view);
+            if (controller == null)
+            {
+                System.Windows.MessageBox.Show("Chưa có cửa sổ code nào đang active. Bấm vào file code rồi thử Ctrl+Alt+Shift+Space.",
+                    "VibeLor", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                return;
+            }
+            var package = VibeLorPackage.Instance;
+            if (package == null || package.Settings == null || string.IsNullOrWhiteSpace(package.Settings.BaseUrl))
+            {
+                System.Windows.MessageBox.Show("Chưa cấu hình API. Mở VibeLor (Ctrl+Alt+Shift+I) > Cài đặt, nhập Base URL + model trước.",
+                    "VibeLor", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                return;
+            }
+            controller.TriggerNow();
         }
+    }
 
-        public static bool Accept()
+    /// <summary>Quản lý vòng đời timer/CTS/event riêng cho từng IWpfTextView (tránh rò handler & dùng chung CTS).</summary>
+    internal sealed class InlineViewController
+    {
+        private readonly IWpfTextView _view;
+        private readonly DispatcherTimer _timer;
+        private CancellationTokenSource _cts;
+        // Ghost text là state RIÊNG của từng view: Tab/Esc ở editor khác không được
+        // chèn code vào file cũ hay nuốt phím của editor đang gõ.
+        internal string PendingText;
+        internal SnapshotPoint PendingPoint;
+        internal bool IsAccepting;
+
+        internal bool Accept()
         {
-            var view = ActiveView;
-            if (view == null || view.IsClosed || string.IsNullOrEmpty(PendingText)) return false;
-            var buffer = view.TextBuffer;
+            if (_view.IsClosed || string.IsNullOrEmpty(PendingText)) return false;
+            var buffer = _view.TextBuffer;
             if (PendingPoint.Snapshot != buffer.CurrentSnapshot || PendingPoint.Position > buffer.CurrentSnapshot.Length)
             {
-                Clear();
+                ClearGhost();
                 return false;
             }
             string toInsert = PendingText;
@@ -55,29 +82,20 @@ namespace VibeLor.VS2022
             finally
             {
                 IsAccepting = false;
-                Clear();
+                ClearGhost();
             }
             return true;
         }
 
-        public static void Clear()
+        internal void ClearGhost()
         {
             PendingText = null;
-            var view = ActiveView;
-            if (view != null && !view.IsClosed)
+            if (!_view.IsClosed)
             {
-                var layer = view.GetAdornmentLayer(InlineViewListener.LayerName);
+                var layer = _view.GetAdornmentLayer(InlineViewListener.LayerName);
                 if (layer != null) layer.RemoveAllAdornments();
             }
         }
-    }
-
-    /// <summary>Quản lý vòng đời timer/CTS/event riêng cho từng IWpfTextView (tránh rò handler & dùng chung CTS).</summary>
-    internal sealed class InlineViewController
-    {
-        private readonly IWpfTextView _view;
-        private readonly DispatcherTimer _timer;
-        private CancellationTokenSource _cts;
 
         public InlineViewController(IWpfTextView view)
         {
@@ -97,17 +115,16 @@ namespace VibeLor.VS2022
 
         private void OnCaretChanged(object sender, CaretPositionChangedEventArgs e)
         {
-            if (InlineCompletion.ActiveView == _view && !string.IsNullOrEmpty(InlineCompletion.PendingText))
-                InlineCompletion.Clear();
+            if (!string.IsNullOrEmpty(PendingText)) ClearGhost();
         }
 
         private void OnBufferChanged(object sender, TextContentChangedEventArgs e)
         {
-            if (InlineCompletion.IsAccepting) return;
+            if (IsAccepting) return;
             CancelPending();
-            if (InlineCompletion.ActiveView == _view) InlineCompletion.Clear();
+            ClearGhost();
             var package = VibeLorPackage.Instance;
-            if (package == null || !package.Settings.InlineCompletion) return;
+            if (package == null || package.Settings == null || !package.Settings.InlineCompletion) return;
             int debounce = Math.Max(200, package.Settings.InlineDebounceMs);
             _timer.Stop();
             _timer.Interval = TimeSpan.FromMilliseconds(debounce);
@@ -128,11 +145,8 @@ namespace VibeLor.VS2022
             _view.TextBuffer.Changed -= OnBufferChanged;
             _view.Caret.PositionChanged -= OnCaretChanged;
             _view.Closed -= OnClosed;
-            if (InlineCompletion.ActiveView == _view)
-            {
-                InlineCompletion.PendingText = null;
-                InlineCompletion.ActiveView = null;
-            }
+            PendingText = null;
+            if (InlineCompletion.ActiveView == _view) InlineCompletion.ActiveView = null;
         }
 
         private void CancelPending()
@@ -149,7 +163,7 @@ namespace VibeLor.VS2022
         {
             if (_view.IsClosed) return;
             var package = VibeLorPackage.Instance;
-            if (package == null || string.IsNullOrWhiteSpace(package.Settings.BaseUrl)) return;
+            if (package == null || package.Settings == null || string.IsNullOrWhiteSpace(package.Settings.BaseUrl)) return;
             var caret = _view.Caret.Position.BufferPosition;
             string all = _view.TextBuffer.CurrentSnapshot.GetText();
             int pos = caret.Position;
@@ -169,7 +183,7 @@ namespace VibeLor.VS2022
             try
             {
                 var package = VibeLorPackage.Instance;
-                if (package == null) return;
+                if (package == null || package.Settings == null) return;
                 var agent = new Agent(package.Settings, package.Host, new UiApprovalHandler());
                 string completion = await Task.Run(async () =>
                     await agent.CompleteInlineAsync(prefix, suffix, language, cts.Token));
@@ -201,9 +215,11 @@ namespace VibeLor.VS2022
             var fontFamily = props != null && props.Typeface != null ? props.Typeface.FontFamily : Theme.CodeFont;
             double fontSize = props != null && props.FontRenderingEmSize > 0 ? props.FontRenderingEmSize : 12;
 
+            string shown = completion.Length > 500 ? completion.Substring(0, 500) + "…" : completion;
             var text = new TextBlock
             {
-                Text = completion,
+                Text = shown,
+                Opacity = 0.75,
                 FontFamily = fontFamily,
                 FontSize = fontSize,
                 Foreground = Theme.GutterFg,
@@ -214,8 +230,8 @@ namespace VibeLor.VS2022
             Canvas.SetTop(text, line.TextTop);
             var span = new SnapshotSpan(caret, 0);
             layer.AddAdornment(AdornmentPositioningBehavior.OwnerControlled, span, null, text, null);
-            InlineCompletion.PendingText = completion;
-            InlineCompletion.PendingPoint = caret;
+            PendingText = completion;
+            PendingPoint = caret;
             InlineCompletion.ActiveView = _view;
         }
     }
@@ -249,22 +265,26 @@ namespace VibeLor.VS2022
     {
         public KeyProcessor GetAssociatedProcessor(IWpfTextView wpfTextView)
         {
-            return new InlineKeyProcessor();
+            return new InlineKeyProcessor(wpfTextView);
         }
     }
 
     internal class InlineKeyProcessor : KeyProcessor
     {
+        private readonly IWpfTextView _view;
+        public InlineKeyProcessor(IWpfTextView view) { _view = view; }
+
         public override void PreviewKeyDown(KeyEventArgs args)
         {
-            if (string.IsNullOrEmpty(InlineCompletion.PendingText)) return;
+            var controller = InlineCompletion.ControllerOf(_view);
+            if (controller == null || string.IsNullOrEmpty(controller.PendingText)) return;
             if (args.Key == Key.Tab)
             {
-                if (InlineCompletion.Accept()) args.Handled = true;
+                if (controller.Accept()) args.Handled = true;
             }
             else if (args.Key == Key.Escape)
             {
-                InlineCompletion.Clear();
+                controller.ClearGhost();
                 args.Handled = true;
             }
         }

@@ -35,8 +35,13 @@ namespace VibeLor.Core
             if (_s.Mode == AgentMode.Agent) Tools.Checkpoints.Begin(userTask);
             // @file/@folder mentions: nạp nội dung được nhắc để model khỏi tốn lượt đọc
             string enriched = ExpandMentions(userTask);
-            if (History.Count == 0)
-                History.Add(new ChatMessage("system", PromptBuilder.SystemPrompt(_s, _host, userTask)));
+            // Dựng lại system prompt mỗi lượt: mode/skill/rules/file đang mở đổi là ăn ngay,
+            // không đóng băng ở tin nhắn đầu tiên của phiên.
+            string systemPrompt = PromptBuilder.SystemPrompt(_s, _host, userTask);
+            if (History.Count == 0 || History[0].Role != "system")
+                History.Insert(0, new ChatMessage("system", systemPrompt));
+            else
+                History[0].Content = systemPrompt;
             History.Add(new ChatMessage("user", enriched));
             TrimHistory();
 
@@ -110,14 +115,29 @@ namespace VibeLor.Core
                     return;
                 }
 
-                foreach (var call in calls)
+                Tools.Cancellation = ct;
+                var pending = new List<ToolCall>(calls);
+                try
                 {
-                    ct.ThrowIfCancellationRequested();
-                    onEvent(new AgentEvent { Kind = "tool_start", Call = call, Text = Describe(call) });
-                    var result = Tools.Execute(call);
-                    onEvent(new AgentEvent { Kind = "tool_result", Call = call, Result = result });
-                    History.Add(new ChatMessage("tool", result.Output) { ToolCallId = call.Id });
+                    foreach (var call in calls)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        onEvent(new AgentEvent { Kind = "tool_start", Call = call, Text = Describe(call) });
+                        var result = Tools.Execute(call);
+                        pending.Remove(call);
+                        onEvent(new AgentEvent { Kind = "tool_result", Call = call, Result = result });
+                        History.Add(new ChatMessage("tool", result.Output) { ToolCallId = call.Id });
+                    }
                 }
+                catch
+                {
+                    // Hủy/lỗi giữa vòng tool: chèn tool-result giả cho call chưa chạy để
+                    // History không hỏng (provider 400 tool_calls thiếu tool message).
+                    foreach (var call in pending)
+                        History.Add(new ChatMessage("tool", "Đã hủy trước khi chạy tool này.") { ToolCallId = call.Id });
+                    throw;
+                }
+                finally { Tools.Cancellation = CancellationToken.None; }
                 TrimHistory();
             }
             onEvent(new AgentEvent { Kind = "error", Text = "Chạm giới hạn " + _s.MaxAgentSteps + " bước. Nhắn 'tiếp tục' để làm tiếp." });
@@ -143,7 +163,14 @@ namespace VibeLor.Core
                     string full = Tools.ResolvePath(mention);
                     if (System.IO.File.Exists(full))
                     {
+                        if (ToolExecutor.IsSensitiveFile(full) || new System.IO.FileInfo(full).Length > 512 * 1024)
+                        {
+                            sb.AppendLine().AppendLine("--- @" + mention + ": bỏ qua (file nhạy cảm/quá lớn, không gửi lên gateway) ---");
+                            added++;
+                            continue;
+                        }
                         string content = System.IO.File.ReadAllText(full);
+                        if (content.IndexOf('\0') >= 0) continue;
                         sb.AppendLine().AppendLine("--- Nội dung @" + mention + " ---");
                         sb.AppendLine(ToolExecutor.Truncate(content, 20000));
                         added++;
@@ -208,20 +235,28 @@ namespace VibeLor.Core
             // Giữ system + các tin gần nhất trong ~60% context window (ước lượng)
             int budget = (int)(_s.ContextWindow * 0.6);
             int total = 0;
-            foreach (var m in History) total += PromptBuilder.EstimateTokens(m.Content);
+            foreach (var m in History) total += EstimateMessage(m);
             while (total > budget && History.Count > 4)
             {
                 // Xóa cặp cũ nhất sau system, giữ cấu trúc tool-call hợp lệ tương đối
                 var removed = History[1];
-                total -= PromptBuilder.EstimateTokens(removed.Content);
+                total -= EstimateMessage(removed);
                 History.RemoveAt(1);
                 if (removed.ToolCalls != null)
                     while (History.Count > 2 && History[1].Role == "tool")
                     {
-                        total -= PromptBuilder.EstimateTokens(History[1].Content);
+                        total -= EstimateMessage(History[1]);
                         History.RemoveAt(1);
                     }
             }
+        }
+
+        private static int EstimateMessage(ChatMessage m)
+        {
+            int n = PromptBuilder.EstimateTokens(m.Content);
+            if (m.ToolCalls != null)
+                foreach (var c in m.ToolCalls) n += PromptBuilder.EstimateTokens(c.ArgumentsJson) + 20;
+            return n;
         }
 
         public static ToolCall ParseJsonToolCall(string text)

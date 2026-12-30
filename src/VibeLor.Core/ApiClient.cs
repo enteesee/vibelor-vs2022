@@ -188,7 +188,7 @@ namespace VibeLor.Core
             }
             foreach (var secret in secrets)
                 if (secret.Length >= 4) s = s.Replace(secret, "[REDACTED]");
-            s = Regex.Replace(s, @"(Bearer\s+)[A-Za-z0-9._\-]{8,}", "$1[REDACTED]", RegexOptions.IgnoreCase);
+            s = Regex.Replace(s, @"(Bearer\s+)[A-Za-z0-9._\-+/=]{8,}", "$1[REDACTED]", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, @"((?:https?|socks5h?)://)(?!\[REDACTED\]@)[^@\s/]+@", "$1[REDACTED]@", RegexOptions.IgnoreCase);
             s = Regex.Replace(s, @"([?&](?:api_key|apikey|key|token|access_token|secret|auth|ticket|code|samlrequest|samlresponse|sig|signature)=)(?!\[REDACTED)[^&#\s""']+",
                 "$1[REDACTED]", RegexOptions.IgnoreCase);
@@ -277,8 +277,11 @@ namespace VibeLor.Core
                                 if (IsCandidateRetry(status)) continue; // thiếu /v1: thử candidate kế
                                 throw last;
                             }
+                            JObject json;
+                            try { json = JObject.Parse(body); }
+                            catch { throw new Exception("HTTP 200 nhưng /models không trả JSON (gateway/SSO trả HTML?). Nội dung: " + ScrubSecrets(TruncateBody(body))); }
+                            if (json["error"] != null) throw new Exception(HttpError(status, ScrubSecrets(body)));
                             RememberResolved(baseUrl);
-                            var json = JObject.Parse(body);
                             var list = new List<string>();
                             var data = json["data"] as JArray;
                             if (data != null) foreach (var m in data) { var id = (string)m["id"]; if (id != null) list.Add(id); }
@@ -299,6 +302,7 @@ namespace VibeLor.Core
                 return "Kết nối OK (" + ResolvedBaseUrl + "). Gateway trả " + models.Count + " model" +
                        (models.Count > 0 ? ": " + string.Join(", ", models.GetRange(0, Math.Min(8, models.Count))) : "") + ".";
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 // Nhiều gateway nội bộ chặn GET /models nhưng POST chat vẫn chạy: ping chat nhỏ.
@@ -370,13 +374,22 @@ namespace VibeLor.Core
                             {
                                 string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                                 // Provider từ chối reasoning_effort / tools: bỏ dần rồi thử lại 1 lần
-                                if (status == 400 && !retried400 &&
-                                    (payload["reasoning_effort"] != null || payload["tools"] != null))
+                                if (status == 400 && !retried400)
                                 {
                                     retried400 = true;
-                                    payload.Remove("reasoning_effort");
-                                    if (body.IndexOf("tool", StringComparison.OrdinalIgnoreCase) >= 0) payload.Remove("tools");
-                                    continue;
+                                    bool changed = false;
+                                    foreach (var field in new[] { "reasoning_effort", "stream_options", "temperature" })
+                                        if (payload[field] != null &&
+                                            (body.IndexOf(field, StringComparison.OrdinalIgnoreCase) >= 0 || field == "reasoning_effort"))
+                                        { payload.Remove(field); changed = true; }
+                                    if (payload["tools"] != null &&
+                                        body.IndexOf("tool", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        payload.Remove("tools");
+                                        payload.Remove("tool_choice"); // không để tool_choice mồ côi
+                                        changed = true;
+                                    }
+                                    if (changed) continue;
                                 }
                                 string error = HttpError(status, ScrubSecrets(body));
                                 if (IsCandidateRetry(status)) return error;
@@ -426,45 +439,135 @@ namespace VibeLor.Core
             return payload;
         }
 
+        private static string TruncateBody(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return "(rỗng)";
+            string one = body.Replace("\r", " ").Replace("\n", " ");
+            return one.Length > 300 ? one.Substring(0, 300) + "…" : one;
+        }
+
+        // Đọc stream có hủy thật: ReadAsync nhận token nên nút Dừng ăn cả khi gateway
+        // treo không gửi byte nào (ReadLineAsync không nhận token).
+        private async Task<string> ReadAllCancellableAsync(Stream stream, CancellationToken ct)
+        {
+            var ms = new MemoryStream();
+            var buf = new byte[8192];
+            int n;
+            while ((n = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
+                ms.Write(buf, 0, n);
+            return Encoding.UTF8.GetString(ms.ToArray());
+        }
+
         private async Task ReadStreamAsync(HttpResponseMessage resp, Action<StreamChunk> onChunk, CancellationToken ct)
         {
             string contentType = resp.Content.Headers.ContentType != null ? resp.Content.Headers.ContentType.MediaType : "";
             using (var stream = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
-            using (var reader = new StreamReader(stream, Encoding.UTF8))
             {
-                if (contentType != null && contentType.IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) < 0 &&
-                    contentType.IndexOf("json", StringComparison.OrdinalIgnoreCase) >= 0)
+                bool sse = contentType != null &&
+                           contentType.IndexOf("text/event-stream", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!sse)
                 {
-                    // Gateway không stream: đọc cả cục JSON
-                    string body = await reader.ReadToEndAsync().ConfigureAwait(false);
-                    EmitJsonResponse(body, onChunk);
-                    return;
+                    // Gateway không stream (kể cả Content-Type sai/thiếu): đọc cả cục,
+                    // nhận diện JSON theo ký tự đầu thay vì tin content-type.
+                    string body = await ReadAllCancellableAsync(stream, ct).ConfigureAwait(false);
+                    string trimmed = body.TrimStart();
+                    if (trimmed.StartsWith("{")) { EmitJsonResponse(body, onChunk); return; }
+                    if (trimmed.StartsWith("data:"))
+                    {
+                        // SSE nhưng content-type sai: xử lý như SSE bên dưới bằng body đã đọc
+                        EmitSseText(body, onChunk, ct);
+                        return;
+                    }
+                    throw new Exception("Gateway trả nội dung không phải JSON/SSE: " + ScrubSecrets(TruncateBody(body)));
                 }
+                // SSE thật: đọc từng khối có hủy, tách dòng dần
                 var toolAcc = new Dictionary<int, ToolCall>();
-                string line;
-                while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+                var pending = new StringBuilder();
+                var buf = new byte[8192];
+                var decoder = Encoding.UTF8.GetDecoder();
+                int n;
+                bool done = false;
+                while (!done && (n = await stream.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false)) > 0)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    if (!line.StartsWith("data:")) continue;
-                    string data = line.Substring(5).Trim();
-                    if (data == "[DONE]") break;
-                    if (data.Length == 0) continue;
-                    JObject json;
-                    try { json = JObject.Parse(data); } catch { continue; }
-                    EmitDelta(json, toolAcc, onChunk);
+                    var chars = new char[decoder.GetCharCount(buf, 0, n)];
+                    int used = decoder.GetChars(buf, 0, n, chars, 0);
+                    pending.Append(chars, 0, used);
+                    string text = pending.ToString();
+                    int idx;
+                    while ((idx = text.IndexOf('\n')) >= 0)
+                    {
+                        string line = text.Substring(0, idx).TrimEnd('\r');
+                        text = text.Substring(idx + 1);
+                        if (ProcessSseLine(line, toolAcc, onChunk)) { done = true; break; }
+                    }
+                    pending.Clear(); pending.Append(text);
                 }
-                if (toolAcc.Count > 0)
-                {
-                    var calls = new List<ToolCall>();
-                    var keys = new List<int>(toolAcc.Keys); keys.Sort();
-                    foreach (var k in keys) calls.Add(toolAcc[k]);
-                    onChunk(new StreamChunk { ToolCalls = calls });
-                }
+                if (!done && pending.Length > 0)
+                    ProcessSseLine(pending.ToString().TrimEnd('\r'), toolAcc, onChunk);
+                EmitToolCalls(toolAcc, onChunk);
             }
+        }
+
+        private void EmitSseText(string body, Action<StreamChunk> onChunk, CancellationToken ct)
+        {
+            var toolAcc = new Dictionary<int, ToolCall>();
+            foreach (var raw in body.Split('\n'))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (ProcessSseLine(raw.TrimEnd('\r'), toolAcc, onChunk)) break;
+            }
+            EmitToolCalls(toolAcc, onChunk);
+        }
+
+        private static void EmitToolCalls(Dictionary<int, ToolCall> toolAcc, Action<StreamChunk> onChunk)
+        {
+            if (toolAcc.Count == 0) return;
+            var calls = new List<ToolCall>();
+            var keys = new List<int>(toolAcc.Keys); keys.Sort();
+            foreach (var k in keys) calls.Add(toolAcc[k]);
+            onChunk(new StreamChunk { ToolCalls = calls });
+        }
+
+        /// <returns>true khi gặp [DONE].</returns>
+        private bool ProcessSseLine(string line, Dictionary<int, ToolCall> toolAcc, Action<StreamChunk> onChunk)
+        {
+            if (!line.StartsWith("data:")) return false;
+            string data = line.Substring(5).Trim();
+            if (data == "[DONE]") return true;
+            if (data.Length == 0) return false;
+            JObject json;
+            try { json = JObject.Parse(data); } catch { return false; }
+            EmitDelta(json, toolAcc, onChunk);
+            return false;
+        }
+
+        internal static string TextOf(JToken token)
+        {
+            if (token == null || token.Type == JTokenType.Null) return null;
+            if (token.Type == JTokenType.String) return (string)token;
+            if (token.Type == JTokenType.Array)
+            {
+                var sb = new StringBuilder();
+                foreach (var part in (JArray)token)
+                {
+                    var t = part["text"] ?? part["content"];
+                    if (t != null && t.Type == JTokenType.String) sb.Append((string)t);
+                }
+                return sb.Length > 0 ? sb.ToString() : null;
+            }
+            return token.ToString(Formatting.None);
+        }
+
+        private void ThrowIfErrorObject(JObject json)
+        {
+            var err = json["error"];
+            if (err != null && err.Type != JTokenType.Null)
+                throw new Exception(HttpError(200, ScrubSecrets(json.ToString(Formatting.None))));
         }
 
         private void EmitDelta(JObject json, Dictionary<int, ToolCall> toolAcc, Action<StreamChunk> onChunk)
         {
+            ThrowIfErrorObject(json);
             var chunk = new StreamChunk();
             var usage = json["usage"];
             if (usage != null && usage.Type == JTokenType.Object)
@@ -481,21 +584,33 @@ namespace VibeLor.Core
                 chunk.FinishReason = (string)choices[0]["finish_reason"];
                 if (delta != null)
                 {
-                    chunk.Text = (string)delta["content"];
-                    chunk.Reasoning = (string)(delta["reasoning_content"] ?? delta["reasoning"]);
+                    chunk.Text = TextOf(delta["content"]);
+                    chunk.Reasoning = TextOf(delta["reasoning_content"] ?? delta["reasoning"]);
                     var tcs = delta["tool_calls"] as JArray;
                     if (tcs != null)
                         foreach (var tc in tcs)
                         {
-                            int idx = (int?)tc["index"] ?? toolAcc.Count;
+                            // Thiếu index: chunk tiếp nối thuộc call gần nhất, không tạo call ma
+                            int idx = (int?)tc["index"] ?? (toolAcc.Count > 0 ? MaxKey(toolAcc) : 0);
                             ToolCall acc;
                             if (!toolAcc.TryGetValue(idx, out acc)) { acc = new ToolCall { ArgumentsJson = "" }; toolAcc[idx] = acc; }
-                            if (tc["id"] != null) acc.Id = (string)tc["id"];
+                            if (tc["id"] != null && tc["id"].Type == JTokenType.String) acc.Id = (string)tc["id"];
                             var fn = tc["function"];
                             if (fn != null)
                             {
-                                if (fn["name"] != null) acc.Name = (acc.Name ?? "") + (string)fn["name"];
-                                if (fn["arguments"] != null) acc.ArgumentsJson += (string)fn["arguments"];
+                                string nameFrag = TextOf(fn["name"]);
+                                if (!string.IsNullOrEmpty(nameFrag))
+                                {
+                                    // Gateway lặp tên đầy đủ mỗi delta thì ghi đè, fragment thật mới cộng dồn
+                                    if (string.IsNullOrEmpty(acc.Name) || nameFrag.StartsWith(acc.Name) || acc.Name.StartsWith(nameFrag))
+                                        acc.Name = nameFrag.Length >= (acc.Name ?? "").Length ? nameFrag : acc.Name;
+                                    else
+                                        acc.Name += nameFrag;
+                                }
+                                var argsTok = fn["arguments"];
+                                if (argsTok != null)
+                                    acc.ArgumentsJson += argsTok.Type == JTokenType.String
+                                        ? (string)argsTok : argsTok.ToString(Formatting.None);
                             }
                         }
                 }
@@ -504,9 +619,17 @@ namespace VibeLor.Core
                 onChunk(chunk);
         }
 
+        private static int MaxKey(Dictionary<int, ToolCall> d)
+        {
+            int max = 0; foreach (var k in d.Keys) if (k > max) max = k; return max;
+        }
+
         private void EmitJsonResponse(string body, Action<StreamChunk> onChunk)
         {
-            var json = JObject.Parse(body);
+            JObject json;
+            try { json = JObject.Parse(body); }
+            catch { throw new Exception("Gateway trả JSON hỏng: " + ScrubSecrets(TruncateBody(body))); }
+            ThrowIfErrorObject(json);
             var chunk = new StreamChunk();
             var usage = json["usage"];
             if (usage != null)
@@ -523,19 +646,25 @@ namespace VibeLor.Core
                 chunk.FinishReason = (string)choices[0]["finish_reason"];
                 if (msg != null)
                 {
-                    chunk.Text = (string)msg["content"];
-                    chunk.Reasoning = (string)(msg["reasoning_content"] ?? msg["reasoning"]);
+                    chunk.Text = TextOf(msg["content"]);
+                    chunk.Reasoning = TextOf(msg["reasoning_content"] ?? msg["reasoning"]);
                     var tcs = msg["tool_calls"] as JArray;
                     if (tcs != null && tcs.Count > 0)
                     {
                         chunk.ToolCalls = new List<ToolCall>();
                         foreach (var tc in tcs)
+                        {
+                            var fn = tc["function"];
+                            var argsTok = fn != null ? fn["arguments"] : null;
                             chunk.ToolCalls.Add(new ToolCall
                             {
-                                Id = (string)tc["id"],
-                                Name = tc["function"] != null ? (string)tc["function"]["name"] : null,
-                                ArgumentsJson = tc["function"] != null ? (string)tc["function"]["arguments"] : "{}"
+                                Id = tc["id"] != null && tc["id"].Type == JTokenType.String ? (string)tc["id"] : null,
+                                Name = fn != null ? TextOf(fn["name"]) : null,
+                                ArgumentsJson = argsTok == null ? "{}"
+                                    : argsTok.Type == JTokenType.String ? (string)argsTok
+                                    : argsTok.ToString(Formatting.None)
                             });
+                        }
                     }
                 }
             }

@@ -28,7 +28,7 @@ namespace VibeLor.Core
                 var chain = new List<string>();
                 string rootFull = Path.GetFullPath(workspaceRoot).TrimEnd(Path.DirectorySeparatorChar);
                 while (!string.IsNullOrEmpty(dir) &&
-                       dir.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) &&
+                       dir.StartsWith(rootFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) &&
                        !string.Equals(dir, rootFull, StringComparison.OrdinalIgnoreCase))
                 {
                     chain.Add(dir);

@@ -12,8 +12,22 @@ namespace VibeLor.VS2022
     /// An toàn khi gọi từ luồng nền (Agent.RunAsync): tự chuyển về UI thread qua JoinableTaskFactory.</summary>
     internal class VsHost : IHostServices
     {
-        private readonly DTE2 _dte;
+        private DTE2 _dte;
         public VsHost(DTE2 dte) { _dte = dte; }
+
+        // DTE có thể chưa sẵn sàng lúc package init: lấy lười mỗi lần cần thay vì giữ null cả phiên.
+        private DTE2 Dte
+        {
+            get
+            {
+                if (_dte == null)
+                {
+                    try { _dte = ServiceProvider.GlobalProvider.GetService(typeof(EnvDTE.DTE)) as DTE2; }
+                    catch { }
+                }
+                return _dte;
+            }
+        }
 
         private T OnUiThread<T>(Func<T> action)
         {
@@ -44,13 +58,14 @@ namespace VibeLor.VS2022
                     ThreadHelper.ThrowIfNotOnUIThread();
                     try
                     {
-                        if (_dte != null && _dte.Solution != null && !string.IsNullOrEmpty(_dte.Solution.FullName))
-                            return Path.GetDirectoryName(_dte.Solution.FullName);
-                        if (_dte != null && _dte.ActiveDocument != null && !string.IsNullOrEmpty(_dte.ActiveDocument.FullName))
-                            return Path.GetDirectoryName(_dte.ActiveDocument.FullName);
+                        var dte = Dte;
+                        if (dte != null && dte.Solution != null && !string.IsNullOrEmpty(dte.Solution.FullName))
+                            return Path.GetDirectoryName(dte.Solution.FullName);
+                        if (dte != null && dte.ActiveDocument != null && !string.IsNullOrEmpty(dte.ActiveDocument.FullName))
+                            return Path.GetDirectoryName(dte.ActiveDocument.FullName);
                     }
                     catch { }
-                    return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                    return ""; // không đoán MyDocuments: agent phải báo chưa mở solution thay vì sửa nhầm chỗ
                 });
             }
         }
@@ -64,8 +79,8 @@ namespace VibeLor.VS2022
                     ThreadHelper.ThrowIfNotOnUIThread();
                     try
                     {
-                        return _dte != null && _dte.Solution != null && !string.IsNullOrEmpty(_dte.Solution.FullName)
-                            ? Path.GetFileName(_dte.Solution.FullName) : "";
+                        var dte = Dte; return dte != null && dte.Solution != null && !string.IsNullOrEmpty(dte.Solution.FullName)
+                            ? Path.GetFileName(dte.Solution.FullName) : "";
                     }
                     catch { return ""; }
                 });
@@ -79,7 +94,7 @@ namespace VibeLor.VS2022
                 return OnUiThread(() =>
                 {
                     ThreadHelper.ThrowIfNotOnUIThread();
-                    try { return _dte != null && _dte.ActiveDocument != null ? _dte.ActiveDocument.FullName : ""; }
+                    try { var dte = Dte; return dte != null && dte.ActiveDocument != null ? dte.ActiveDocument.FullName : ""; }
                     catch { return ""; }
                 });
             }
@@ -94,8 +109,10 @@ namespace VibeLor.VS2022
                     ThreadHelper.ThrowIfNotOnUIThread();
                     try
                     {
-                        var sel = _dte != null && _dte.ActiveDocument != null ? _dte.ActiveDocument.Selection as TextSelection : null;
-                        return sel != null ? sel.Text ?? "" : "";
+                        var dte = Dte;
+                        var sel = dte != null && dte.ActiveDocument != null ? dte.ActiveDocument.Selection as TextSelection : null;
+                        string text = sel != null ? sel.Text ?? "" : "";
+                        return text.Length > 20000 ? text.Substring(0, 20000) + "\n…(đoạn chọn quá dài, đã cắt)" : text;
                     }
                     catch { return ""; }
                 });
@@ -109,13 +126,14 @@ namespace VibeLor.VS2022
                 ThreadHelper.ThrowIfNotOnUIThread();
                 try
                 {
-                    if (_dte == null) return;
-                    var window = _dte.ItemOperations.OpenFile(path);
+                    var dte = Dte;
+                    if (dte == null) throw new Exception("Chưa kết nối được Visual Studio (DTE) để mở file.");
+                    var window = dte.ItemOperations.OpenFile(path);
                     window.Activate();
-                    var sel = _dte.ActiveDocument.Selection as TextSelection;
+                    var sel = dte.ActiveDocument != null ? dte.ActiveDocument.Selection as TextSelection : null;
                     if (sel != null && line > 0) sel.GotoLine(line, false);
                 }
-                catch { }
+                catch (Exception ex) { throw new Exception("Không mở được file " + path + ": " + ex.Message); }
             });
         }
 
@@ -126,20 +144,22 @@ namespace VibeLor.VS2022
                 ThreadHelper.ThrowIfNotOnUIThread();
                 try
                 {
-                    if (_dte == null) return "(chưa kết nối DTE)";
-                    var errorList = _dte.ToolWindows.ErrorList;
-                    var items = errorList.ErrorItems;
-                    if (items.Count == 0) return "Error List trống: không có lỗi/cảnh báo.";
+                    var dte = Dte;
+                    if (dte == null) return "(chưa kết nối DTE)";
+                    var items = dte.ToolWindows.ErrorList.ErrorItems;
+                    int total = items.Count; // chụp số lượng trước: build đang chạy làm Count đổi giữa vòng lặp
+                    if (total == 0) return "Error List trống: không có lỗi/cảnh báo.";
                     var sb = new StringBuilder();
                     int shown = 0;
-                    for (int i = 1; i <= items.Count && shown < 100; i++)
+                    for (int i = 1; i <= total && shown < 100; i++)
                     {
-                        var item = items.Item(i);
+                        EnvDTE80.ErrorItem item;
+                        try { item = items.Item(i); } catch { break; }
                         sb.Append(item.ErrorLevel).Append(" ").Append(item.FileName)
                           .Append(":").Append(item.Line).Append(" ").AppendLine(item.Description);
                         shown++;
                     }
-                    if (items.Count > shown) sb.AppendLine("…và " + (items.Count - shown) + " mục nữa.");
+                    if (total > shown) sb.AppendLine("…và " + (total - shown) + " mục nữa.");
                     return sb.ToString();
                 }
                 catch (Exception ex) { return "Không lấy được Error List: " + ex.Message; }

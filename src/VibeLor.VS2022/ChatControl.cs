@@ -20,9 +20,9 @@ namespace VibeLor.VS2022
     /// ô nhập bo góc có placeholder + nút Gửi/Dừng → dòng trạng thái.</summary>
     internal class ChatControl : UserControl
     {
-        private readonly Storage _storage;
-        private readonly AiSettings _settings;
-        private readonly VsHost _host;
+        private Storage _storage;
+        private AiSettings _settings;
+        private VsHost _host;
         private Agent _agent;
         private CancellationTokenSource _cts;
         private int _activeRunId;
@@ -34,13 +34,16 @@ namespace VibeLor.VS2022
         private ScrollViewer _scroll;
         private TextBox _input;
         private TextBlock _placeholder;
-        private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn;
+        private Button _sendBtn, _stopBtn, _undoBtn, _checkpointBtn, _historyBtn, _newBtn, _settingsBtn;
         private ComboBox _modeCombo, _approvalCombo;
         private TextBlock _status, _tokenLabel, _modelLabel;
         private Ellipse _statusDot;
         private TextBlock _streamingText;
         private Border _streamingCard;
         private readonly StringBuilder _streamingBuffer = new StringBuilder();
+        private readonly StringBuilder _pendingStreamText = new StringBuilder();
+        private readonly object _pendingLock = new object();
+        private bool _streamDispatchScheduled;
         private readonly DispatcherTimer _renderTimer;
         private bool _streamDirty;
 
@@ -50,7 +53,7 @@ namespace VibeLor.VS2022
             _settings = settings;
             _host = host;
             _agent = NewAgent();
-            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+            _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _renderTimer.Tick += (s, e) => FlushStreamingRender();
             Unloaded += OnUnloaded;
             Theme.ToolWindow(this);
@@ -59,6 +62,40 @@ namespace VibeLor.VS2022
         }
 
         private Agent NewAgent() { return new Agent(_settings, _host, new UiApprovalHandler()); }
+
+        /// <summary>Tool window có thể được VS dựng trước khi package init xong (orphan):
+        /// khi package sẵn sàng thì gắn storage/settings/host thật vào, giữ nguyên lịch sử.</summary>
+        public void AttachPackage(Storage storage, AiSettings settings, VsHost host)
+        {
+            if (storage == null || settings == null) return;
+            if (ReferenceEquals(_storage, storage) && ReferenceEquals(_settings, settings) && ReferenceEquals(_host, host)) return;
+            var history = _agent != null ? new System.Collections.Generic.List<ChatMessage>(_agent.History) : null;
+            var usage = _agent != null ? _agent.TotalUsage : null;
+            _storage = storage;
+            _settings = settings;
+            _host = host;
+            _agent = NewAgent();
+            if (history != null) _agent.History.AddRange(history);
+            if (usage != null) _agent.TotalUsage = usage;
+            _suppressToolbarSync = true;
+            try
+            {
+                if (_modeCombo != null)
+                    _modeCombo.SelectedIndex = _settings.Mode == AgentMode.Chat ? 1 : _settings.Mode == AgentMode.Plan ? 2 : 0;
+                if (_approvalCombo != null)
+                    _approvalCombo.SelectedIndex = Math.Max(0, Math.Min(3, (int)_settings.Approval));
+            }
+            finally { _suppressToolbarSync = false; }
+            RefreshModelCaption();
+            UpdateTokenLabel();
+            UpdateInputState();
+        }
+
+        private void SaveSettingsSafe()
+        {
+            try { _storage.SaveSettings(_settings); }
+            catch (Exception ex) { SetStatus("Không lưu được cài đặt: " + ex.Message, Theme.Danger); }
+        }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
         {
@@ -92,26 +129,26 @@ namespace VibeLor.VS2022
             header.Children.Add(brandRow);
 
             var actions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-            var historyBtn = Theme.GhostButton("Lịch sử");
-            historyBtn.ToolTip = "Mở lại phiên chat cũ (lưu trên máy này)";
-            historyBtn.Click += (s, e) => ShowHistory();
+            _historyBtn = Theme.GhostButton("Lịch sử");
+            _historyBtn.ToolTip = "Mở lại phiên chat cũ (lưu trên máy này)";
+            _historyBtn.Click += (s, e) => ShowHistory();
             _checkpointBtn = Theme.GhostButton("Checkpoint");
             _checkpointBtn.ToolTip = "Khôi phục toàn bộ file về trạng thái trước lượt agent gần nhất";
             _checkpointBtn.Click += (s, e) => RestoreCheckpoint();
             _undoBtn = Theme.GhostButton("Undo");
             _undoBtn.ToolTip = "Hoàn tác thay đổi file gần nhất của agent";
             _undoBtn.Click += (s, e) => Undo();
-            var newBtn = Theme.GhostButton("Chat mới");
-            newBtn.ToolTip = "Bắt đầu phiên mới (phiên cũ vẫn lưu trong Lịch sử)";
-            newBtn.Click += (s, e) => NewChat();
-            var settingsBtn = Theme.GhostButton("Cài đặt");
-            settingsBtn.ToolTip = "Base URL, API key, model, quyền agent…";
-            settingsBtn.Click += (s, e) => OpenSettings();
-            actions.Children.Add(historyBtn);
+            _newBtn = Theme.GhostButton("Chat mới");
+            _newBtn.ToolTip = "Bắt đầu phiên mới (phiên cũ vẫn lưu trong Lịch sử)";
+            _newBtn.Click += (s, e) => NewChat();
+            _settingsBtn = Theme.GhostButton("Cài đặt");
+            _settingsBtn.ToolTip = "Base URL, API key, model, quyền agent…";
+            _settingsBtn.Click += (s, e) => OpenSettings();
+            actions.Children.Add(_historyBtn);
             actions.Children.Add(_checkpointBtn);
             actions.Children.Add(_undoBtn);
-            actions.Children.Add(newBtn);
-            actions.Children.Add(settingsBtn);
+            actions.Children.Add(_newBtn);
+            actions.Children.Add(_settingsBtn);
             header.Children.Add(actions);
 
             DockPanel.SetDock(header, Dock.Top);
@@ -130,7 +167,7 @@ namespace VibeLor.VS2022
                 if (_suppressToolbarSync || _modeCombo.SelectedIndex < 0) return;
                 _settings.Mode = _modeCombo.SelectedIndex == 1 ? AgentMode.Chat
                     : _modeCombo.SelectedIndex == 2 ? AgentMode.Plan : AgentMode.Agent;
-                _storage.SaveSettings(_settings);
+                SaveSettingsSafe();
             };
             modeGroup.Children.Add(_modeCombo);
             toolbar.Children.Add(modeGroup);
@@ -145,7 +182,7 @@ namespace VibeLor.VS2022
             {
                 if (_suppressToolbarSync || _approvalCombo.SelectedIndex < 0) return;
                 _settings.ApplyApprovalPreset((ApprovalMode)_approvalCombo.SelectedIndex);
-                _storage.SaveSettings(_settings);
+                SaveSettingsSafe();
             };
             approvalGroup.Children.Add(_approvalCombo);
             toolbar.Children.Add(approvalGroup);
@@ -153,6 +190,9 @@ namespace VibeLor.VS2022
             _tokenLabel = Theme.Text("", 11.5, false, true);
             _tokenLabel.VerticalAlignment = VerticalAlignment.Center;
             _tokenLabel.Margin = new Thickness(0, 4, 0, 2);
+            _tokenLabel.MaxWidth = 300;
+            _tokenLabel.TextWrapping = TextWrapping.NoWrap;
+            _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
             toolbar.Children.Add(_tokenLabel);
 
             DockPanel.SetDock(toolbar, Dock.Top);
@@ -238,7 +278,7 @@ namespace VibeLor.VS2022
             inputBar.Children.Add(actionButtons);
 
             inputStack.Children.Add(inputBar);
-            var hint = Theme.Text("Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+I mở VibeLor",
+            var hint = Theme.Text("Enter gửi · Shift+Enter xuống dòng · @file/@thu-muc đính kèm · Ctrl+Alt+Shift+I mở VibeLor",
                 11, false, true);
             hint.Margin = new Thickness(2, 6, 0, 0);
             inputStack.Children.Add(hint);
@@ -283,10 +323,14 @@ namespace VibeLor.VS2022
             try { _cts.Cancel(); } catch { }
         }
 
-        private static void FireAndObserve(Task task)
+        private void FireAndObserve(Task task)
         {
-            var ignored = task.ContinueWith(t => { var ex = t.Exception; }, CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+            var ignored = task.ContinueWith(t =>
+            {
+                var ex = t.Exception != null ? t.Exception.GetBaseException() : null;
+                if (ex != null)
+                    Dispatcher.BeginInvoke(new Action(() => AddErrorCard(ex.Message)));
+            }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
 
         private void OnMessagesScrollChanged(object sender, ScrollChangedEventArgs e)
@@ -310,6 +354,12 @@ namespace VibeLor.VS2022
             _sendBtn.IsEnabled = !running && !string.IsNullOrWhiteSpace(_input.Text);
             _undoBtn.IsEnabled = !running;
             _checkpointBtn.IsEnabled = !running;
+            // Khóa mọi thứ đổi trạng thái giữa lượt chạy: mode/duyệt/settings/lịch sử/chat mới
+            if (_historyBtn != null) _historyBtn.IsEnabled = !running;
+            if (_newBtn != null) _newBtn.IsEnabled = !running;
+            if (_settingsBtn != null) _settingsBtn.IsEnabled = !running;
+            if (_modeCombo != null) _modeCombo.IsEnabled = !running;
+            if (_approvalCombo != null) _approvalCombo.IsEnabled = !running;
         }
 
         private static TextBlock ToolbarLabel(string text)
@@ -366,6 +416,7 @@ namespace VibeLor.VS2022
             {
                 string promptText = suggestion;
                 var chip = Theme.Chip(promptText);
+                chip.MaxWidth = 340;
                 chip.Click += (s, e) =>
                 {
                     _input.Text = promptText;
@@ -384,6 +435,11 @@ namespace VibeLor.VS2022
 
         public void OpenSettings()
         {
+            if (_cts != null)
+            {
+                AddSystemCard("Agent đang chạy — bấm Dừng trước khi đổi cài đặt.");
+                return;
+            }
             var dlg = new SettingsWindow(_settings, _storage);
             var owner = Window.GetWindow(this);
             if (owner != null)
@@ -393,6 +449,12 @@ namespace VibeLor.VS2022
             }
             bool? saved = dlg.ShowDialog();
             if (saved != true) return;
+            // Tạo lại agent để ApiClient/resolved endpoint cũ không còn dùng; giữ lịch sử + token.
+            var history = new System.Collections.Generic.List<ChatMessage>(_agent.History);
+            var usage = _agent.TotalUsage;
+            _agent = NewAgent();
+            _agent.History.AddRange(history);
+            _agent.TotalUsage = usage;
             _suppressToolbarSync = true;
             try
             {
@@ -422,6 +484,11 @@ namespace VibeLor.VS2022
 
         public void NewChat()
         {
+            if (_cts != null)
+            {
+                AddSystemCard("Agent đang chạy — bấm Dừng trước khi mở chat mới.");
+                return;
+            }
             CancelActiveRun();
             SaveSession();
             _agent = NewAgent();
@@ -442,7 +509,8 @@ namespace VibeLor.VS2022
                 AddSystemCard("Agent đang chạy lượt trước — bấm Dừng trước khi gửi yêu cầu mới.");
                 return;
             }
-            _input.Text = prompt;
+            // Không ghi đè bản nháp user đang gõ dở
+            _input.Text = string.IsNullOrWhiteSpace(_input.Text) ? prompt : _input.Text.Trim() + "\n\n" + prompt;
             await SendAsync();
         }
 
@@ -517,6 +585,7 @@ namespace VibeLor.VS2022
                     _stopBtn.IsEnabled = true;
                     UpdateInputState();
                     SaveSession();
+                    SaveSettingsSafe(); // lưu resolved_base_url học được trong lượt
                     UpdateTokenLabel();
                     ScrollToEndIfPinned();
                     if (IsKeyboardFocusWithin) _input.Focus();
@@ -535,18 +604,49 @@ namespace VibeLor.VS2022
             }
         }
 
+        private void DrainPendingStreamText()
+        {
+            string pending;
+            lock (_pendingLock)
+            {
+                if (_pendingStreamText.Length == 0) return;
+                pending = _pendingStreamText.ToString();
+                _pendingStreamText.Clear();
+            }
+            EnsureStreamingCard();
+            _streamingBuffer.Append(pending);
+            _streamDirty = true;
+            if (!_renderTimer.IsEnabled) _renderTimer.Start();
+        }
+
         private void OnAgentEvent(int runId, AgentEvent ev)
         {
+            if (ev.Kind == "text")
+            {
+                // Gộp chunk: không BeginInvoke từng token làm ngập dispatcher
+                lock (_pendingLock)
+                {
+                    _pendingStreamText.Append(ev.Text);
+                    if (_streamDispatchScheduled) return;
+                    _streamDispatchScheduled = true;
+                }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    lock (_pendingLock) _streamDispatchScheduled = false;
+                    if (runId != _activeRunId) { lock (_pendingLock) _pendingStreamText.Clear(); return; }
+                    try { DrainPendingStreamText(); } catch { }
+                }));
+                return;
+            }
             var op = Dispatcher.BeginInvoke(new Action(() =>
             {
+              try
+              {
                 if (runId != _activeRunId) return;
+                DrainPendingStreamText();
                 switch (ev.Kind)
                 {
                     case "text":
-                        EnsureStreamingCard();
-                        _streamingBuffer.Append(ev.Text);
-                        _streamDirty = true;
-                        if (!_renderTimer.IsEnabled) _renderTimer.Start();
                         break;
                     case "reasoning":
                         SetStatus("Đang suy luận…", Theme.Accent);
@@ -576,6 +676,8 @@ namespace VibeLor.VS2022
                         FlushStreamingRender();
                         break;
                 }
+              }
+              catch (Exception ex) { try { AddErrorCard(ex.Message); } catch { } }
             }));
             if (op == null) return;
         }
@@ -589,7 +691,13 @@ namespace VibeLor.VS2022
             }
             _streamDirty = false;
             string snapshot = _streamingBuffer.ToString();
-            RenderMarkdown(_streamingText, snapshot);
+            if (snapshot.Length > 60000)
+            {
+                // Trả lời rất dài: hiển thị đuôi dạng text thuần để không treo UI render markdown O(n^2)
+                _streamingText.Inlines.Clear();
+                _streamingText.Inlines.Add(new Run("…(phần đầu đã cắt khi hiển thị)\n" + snapshot.Substring(snapshot.Length - 60000)));
+            }
+            else RenderMarkdown(_streamingText, snapshot);
             if (_streamingCard != null)
                 _streamingCard.ContextMenu = Theme.CopyMenu(() => snapshot);
             ScrollToEndIfPinned();
@@ -658,9 +766,12 @@ namespace VibeLor.VS2022
             card.ContextMenu = Theme.CopyMenu(() => string.IsNullOrEmpty(body) ? title : title + "\n" + body);
             var panel = new StackPanel();
 
-            var headRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var headRow = new Grid();
+            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var head = Theme.Text((isError ? "✖ " : "⚙ ") + title, 12.5, true);
             if (isError) head.Foreground = Theme.Danger;
+            Grid.SetColumn(head, 0);
             headRow.Children.Add(head);
 
             if (change != null && !string.IsNullOrEmpty(change.Diff))
@@ -678,6 +789,7 @@ namespace VibeLor.VS2022
                     };
                     stats.Inlines.Add(new Run("+" + added) { Foreground = Theme.Success, FontWeight = FontWeights.SemiBold });
                     stats.Inlines.Add(new Run("  −" + removed) { Foreground = Theme.Danger, FontWeight = FontWeights.SemiBold });
+                    Grid.SetColumn(stats, 1);
                     headRow.Children.Add(stats);
                 }
             }
@@ -695,8 +807,9 @@ namespace VibeLor.VS2022
                     Padding = new Thickness(2, 2, 2, 2)
                 };
                 Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-                if (isDiff) Theme.RenderDiffLines(tb, body, false);
-                else tb.Text = body;
+                string shown = body.Length > 20000 ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, Sao chép để lấy toàn bộ)" : body;
+                if (isDiff) Theme.RenderDiffLines(tb, shown, false);
+                else tb.Text = shown;
 
                 var innerScroll = new ScrollViewer
                 {
@@ -839,12 +952,14 @@ namespace VibeLor.VS2022
                 AddSystemCard("Hãy dừng agent trước khi hoàn tác file.");
                 return;
             }
-            try
+            if (MessageBox.Show("Hoàn tác thay đổi file gần nhất của agent? Nếu bạn đã sửa tay file đó sau khi agent sửa, Undo sẽ bị chặn để không ghi đè.",
+                    "VibeLor — Undo", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+            var agent = _agent;
+            FireAndObserve(Task.Run(() =>
             {
-                _agent.Tools.UndoLastChange();
-                AddSystemCard("Đã hoàn tác thay đổi file gần nhất.");
-            }
-            catch (Exception ex) { AddErrorCard(ex.Message); }
+                agent.Tools.UndoLastChange();
+                Dispatcher.BeginInvoke(new Action(() => AddSystemCard("Đã hoàn tác thay đổi file gần nhất.")));
+            }));
         }
 
         private void RestoreCheckpoint()
@@ -854,12 +969,17 @@ namespace VibeLor.VS2022
                 AddSystemCard("Hãy dừng agent trước khi khôi phục checkpoint.");
                 return;
             }
-            try
+            if (MessageBox.Show("Khôi phục toàn bộ file về trạng thái trước lượt agent gần nhất? Thay đổi bạn sửa tay sau đó trên các file này sẽ bị ghi đè.",
+                    "VibeLor — Checkpoint", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+            var agent = _agent;
+            FireAndObserve(Task.Run(() =>
             {
-                var restored = _agent.Tools.Checkpoints.Restore();
-                AddSystemCard("Đã khôi phục checkpoint: " + string.Join(", ", restored) + ".");
-            }
-            catch (Exception ex) { AddErrorCard(ex.Message); }
+                var restored = agent.Tools.Checkpoints.Restore();
+                string list = restored.Count > 20
+                    ? string.Join(", ", restored.GetRange(0, 20)) + " …và " + (restored.Count - 20) + " file nữa"
+                    : string.Join(", ", restored);
+                Dispatcher.BeginInvoke(new Action(() => AddSystemCard("Đã khôi phục checkpoint: " + list + ".")));
+            }));
         }
 
         private void SaveSession()
@@ -869,18 +989,26 @@ namespace VibeLor.VS2022
                 if (_agent.History.Count > 1)
                     _sessionId = _storage.SaveSession(_sessionId, _agent.History);
             }
-            catch { }
+            catch (Exception ex) { SetStatus("Không lưu được phiên chat: " + ex.Message, Theme.Danger); }
         }
 
         private void ShowHistory()
         {
-            var sessions = _storage.ListSessions();
+            if (_cts != null)
+            {
+                AddSystemCard("Agent đang chạy — bấm Dừng trước khi mở lịch sử.");
+                return;
+            }
+            SaveSession(); // lưu phiên hiện tại trước, mở lịch sử không mất phiên đang dở
+            System.Collections.Generic.List<SessionInfo> sessions;
+            try { sessions = _storage.ListSessions(); }
+            catch (Exception ex) { AddErrorCard("Không đọc được lịch sử: " + ex.Message); return; }
             if (sessions.Count == 0) { AddSystemCard("Chưa có lịch sử chat."); return; }
             var dlg = new Window
             {
                 Title = "VibeLor — Lịch sử chat",
-                Width = 560,
-                Height = 500,
+                Width = Math.Min(560, Math.Max(360, SystemParameters.WorkArea.Width - 40)),
+                Height = Math.Min(500, Math.Max(300, SystemParameters.WorkArea.Height - 40)),
                 MinWidth = 360,
                 MinHeight = 300,
                 WindowStartupLocation = WindowStartupLocation.CenterScreen
@@ -940,9 +1068,12 @@ namespace VibeLor.VS2022
                 int idx = list.SelectedIndex;
                 if (idx < 0 || idx >= sessions.Count) return;
                 var session = sessions[idx];
+                System.Collections.Generic.List<ChatMessage> loaded;
+                try { loaded = _storage.LoadSession(session.Id); }
+                catch (Exception ex) { AddErrorCard("Không mở được phiên: " + ex.Message); return; }
                 CancelActiveRun();
                 _agent = NewAgent();
-                _agent.History.AddRange(_storage.LoadSession(session.Id));
+                _agent.History.AddRange(loaded);
                 _sessionId = session.Id;
                 _messages.Children.Clear();
                 _autoScroll = true;

@@ -18,17 +18,17 @@ namespace VibeLor.Core
         private readonly IApprovalHandler _approval;
         public readonly List<FileChange> Changes = new List<FileChange>();
         public readonly CheckpointManager Checkpoints;
-        private static readonly string[] SkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".idea", "__pycache__" };
+        private static readonly string[] SkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".idea", "__pycache__", ".vibelor" };
         private const int MaxReadChars = 60000;
         private const int MaxOutputChars = 30000;
 
         public ToolExecutor(AiSettings settings, IHostServices host, IApprovalHandler approval)
         {
             _s = settings; _host = host; _approval = approval;
-            Checkpoints = new CheckpointManager(Root, ResolvePath);
+            Checkpoints = new CheckpointManager(() => Root, ResolvePath);
         }
 
-        public string Root { get { return _host != null && !string.IsNullOrEmpty(_host.WorkspaceRoot) ? _host.WorkspaceRoot : Directory.GetCurrentDirectory(); } }
+        public string Root { get { string r = _host != null ? _host.WorkspaceRoot : null; if (string.IsNullOrEmpty(r)) throw new Exception("Chưa mở solution hoặc file nào trong Visual Studio — mở solution trước để agent biết workspace, tránh sửa nhầm thư mục."); return r; } }
 
         public string ResolvePath(string path)
         {
@@ -38,6 +38,22 @@ namespace VibeLor.Core
             if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
                 !full.Equals(root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
                 throw new Exception("Đường dẫn ngoài workspace bị chặn: " + path);
+            // Chặn symlink/junction trong workspace trỏ ra ngoài: kiểm tra reparse point
+            // từng đoạn dưới root (root tự nó có thể là junction hợp lệ nên bỏ qua).
+            string rel = full.Length > root.Length ? full.Substring(root.Length) : "";
+            string cur = root.TrimEnd(Path.DirectorySeparatorChar);
+            foreach (var seg in rel.Split(new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar },
+                         StringSplitOptions.RemoveEmptyEntries))
+            {
+                cur = Path.Combine(cur, seg);
+                try
+                {
+                    if ((File.Exists(cur) || Directory.Exists(cur)) &&
+                        (File.GetAttributes(cur) & FileAttributes.ReparsePoint) != 0)
+                        throw new Exception("Đường dẫn chứa symlink/junction bị chặn để không thoát workspace: " + path);
+                }
+                catch (Exception ex) { if (ex.Message.Contains("symlink")) throw; }
+            }
             return full;
         }
 
@@ -57,9 +73,30 @@ namespace VibeLor.Core
             return _approval.Approve(tool, desc, change);
         }
 
+        /// Token hủy của lượt agent hiện tại (Agent gán trước vòng tool). Dừng phải
+        /// dừng được cả terminal/build đang chạy, không chỉ stream.
+        public CancellationToken Cancellation { get; set; }
+
+        private static readonly string[] PlanTools =
+            { "read_file", "list_files", "search_text", "git_status", "git_diff", "get_diagnostics" };
+
         public ToolResult Execute(ToolCall call)
         {
             var result = new ToolResult { ToolCallId = call.Id, Name = call.Name };
+            // Allowlist cứng theo mode ở tầng thực thi (không chỉ lọc danh sách quảng bá):
+            // Plan/Chat model bịa tool ghi/xóa/lệnh (native hay JSON fallback) đều bị chặn.
+            if (_s.Mode == AgentMode.Chat)
+            {
+                result.IsError = true;
+                result.Output = "LỖI: Chế độ Chat không chạy tool. Chuyển sang Agent nếu muốn sửa file/chạy lệnh.";
+                return result;
+            }
+            if (_s.Mode == AgentMode.Plan && Array.IndexOf(PlanTools, call.Name) < 0)
+            {
+                result.IsError = true;
+                result.Output = "LỖI: Chế độ Plan chỉ được đọc (read_file/list_files/search_text/git/diagnostics), không chạy '" + call.Name + "'.";
+                return result;
+            }
             try
             {
                 JObject args;
@@ -78,7 +115,7 @@ namespace VibeLor.Core
                     case "build_solution": result.Output = BuildOrTest(args, false); break;
                     case "run_tests": result.Output = BuildOrTest(args, true); break;
                     case "git_status": result.Output = RunProcess("git", "status --short --branch", Root, 60); break;
-                    case "git_diff": result.Output = Truncate(RunProcess("git", "diff --stat && git diff", Root, 60), MaxOutputChars); break;
+                    case "git_diff": result.Output = Truncate(RunProcess("git", "diff --stat", Root, 60) + "\n" + RunProcess("git", "diff", Root, 60), MaxOutputChars); break;
                     case "get_diagnostics":
                         result.Output = _host != null ? (_host.GetDiagnostics() ?? "(không có diagnostics)") : "(host không hỗ trợ)";
                         break;
@@ -104,6 +141,10 @@ namespace VibeLor.Core
         {
             string full = ResolvePath((string)args["path"]);
             if (!File.Exists(full)) throw new Exception("Không thấy file: " + Rel(full));
+            if (IsSensitiveFile(full))
+                throw new Exception("File nhạy cảm (" + Path.GetFileName(full) + ") không đọc tự động để tránh rò secret lên gateway. Người dùng tự mở kiểm tra nếu cần.");
+            if (new FileInfo(full).Length > 2 * 1024 * 1024)
+                throw new Exception("File quá lớn (>2MB): " + Rel(full) + ". Đọc theo khoảng dòng bằng file nhỏ hơn hoặc search_text.");
             var lines = File.ReadAllLines(full);
             int start = Math.Max(1, (int?)args["start_line"] ?? 1);
             int end = Math.Min(lines.Length, (int?)args["end_line"] ?? lines.Length);
@@ -115,6 +156,14 @@ namespace VibeLor.Core
                 if (sb.Length > MaxReadChars) { sb.AppendLine("…(cắt bớt, đọc theo khoảng dòng)"); break; }
             }
             return sb.ToString();
+        }
+
+        internal static bool IsSensitiveFile(string full)
+        {
+            string name = Path.GetFileName(full).ToLowerInvariant();
+            return name == ".env" || name.StartsWith(".env.") || name.EndsWith(".key") ||
+                   name.EndsWith(".pem") || name.EndsWith(".pfx") || name == "credentials.json" ||
+                   name.Contains("secret") && (name.EndsWith(".json") || name.EndsWith(".txt") || name.EndsWith(".xml"));
         }
 
         private string ListFiles(JObject args)
@@ -131,14 +180,18 @@ namespace VibeLor.Core
         private void Walk(string dir, bool recursive, int depth, StringBuilder sb, ref int count)
         {
             if (depth > 8 || count > 800) return;
-            foreach (var d in Directory.GetDirectories(dir))
+            string[] subDirs, files;
+            try { subDirs = Directory.GetDirectories(dir); files = Directory.GetFiles(dir); }
+            catch { return; }
+            foreach (var d in subDirs)
             {
                 string name = Path.GetFileName(d);
                 if (Array.IndexOf(SkipDirs, name) >= 0) continue;
+                try { if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
                 sb.AppendLine(Rel(d) + "/"); count++;
                 if (recursive) Walk(d, true, depth + 1, sb, ref count);
             }
-            foreach (var f in Directory.GetFiles(dir))
+            foreach (var f in files)
             {
                 sb.AppendLine(Rel(f)); count++;
                 if (count > 800) { sb.AppendLine("…(cắt bớt)"); return; }
@@ -158,15 +211,19 @@ namespace VibeLor.Core
             return sb.ToString();
         }
 
-        private void SearchDir(string dir, string query, bool regex, string pattern, StringBuilder sb, ref int hits)
+        private void SearchDir(string dir, string query, bool regex, string pattern, StringBuilder sb, ref int hits, int depth = 0)
         {
-            if (hits > 200) return;
-            foreach (var d in Directory.GetDirectories(dir))
+            if (hits > 200 || depth > 12) return;
+            string[] subDirs, files;
+            try { subDirs = Directory.GetDirectories(dir); files = Directory.GetFiles(dir); }
+            catch { return; } // thư mục không quyền đọc: bỏ qua, không hỏng cả tool
+            foreach (var d in subDirs)
             {
                 if (Array.IndexOf(SkipDirs, Path.GetFileName(d)) >= 0) continue;
-                SearchDir(d, query, regex, pattern, sb, ref hits);
+                try { if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
+                SearchDir(d, query, regex, pattern, sb, ref hits, depth + 1);
             }
-            foreach (var f in Directory.GetFiles(dir))
+            foreach (var f in files)
             {
                 if (hits > 200) return;
                 if (!string.IsNullOrEmpty(pattern) && !WildcardMatch(Path.GetFileName(f), pattern)) continue;
@@ -176,7 +233,7 @@ namespace VibeLor.Core
                 try { lines = File.ReadAllLines(f); } catch { continue; }
                 for (int i = 0; i < lines.Length; i++)
                 {
-                    bool match = regex ? Regex.IsMatch(lines[i], query) :
+                    bool match = regex ? Regex.IsMatch(lines[i], query, RegexOptions.None, TimeSpan.FromSeconds(2)) :
                         lines[i].IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0;
                     if (match)
                     {
@@ -193,22 +250,54 @@ namespace VibeLor.Core
             return Regex.IsMatch(name, rx, RegexOptions.IgnoreCase);
         }
 
+        // Đọc/ghi giữ nguyên encoding + BOM của file gốc (UTF-8/UTF-16 BOM, còn lại UTF-8).
+        internal static Encoding DetectEncoding(byte[] bytes, out int bomLength)
+        {
+            bomLength = 0;
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            { bomLength = 3; return new UTF8Encoding(true); }
+            if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            { bomLength = 2; return Encoding.Unicode; }
+            if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            { bomLength = 2; return Encoding.BigEndianUnicode; }
+            return new UTF8Encoding(false);
+        }
+
+        internal static string DecodeBytes(byte[] bytes)
+        {
+            int bom; var enc = DetectEncoding(bytes, out bom);
+            return enc.GetString(bytes, bom, bytes.Length - bom);
+        }
+
+        private static byte[] EncodeLike(byte[] original, string content)
+        {
+            if (original == null) return new UTF8Encoding(false).GetBytes(content);
+            int bom; var enc = DetectEncoding(original, out bom);
+            var preamble = enc.GetPreamble();
+            var body = enc.GetBytes(content);
+            var all = new byte[preamble.Length + body.Length];
+            Buffer.BlockCopy(preamble, 0, all, 0, preamble.Length);
+            Buffer.BlockCopy(body, 0, all, preamble.Length, body.Length);
+            return all;
+        }
+
         private string WriteFile(JObject args, ToolResult result, bool createOnly)
         {
             string full = ResolvePath((string)args["path"]);
             string content = (string)args["content"] ?? "";
             bool exists = File.Exists(full);
             if (createOnly && exists) throw new Exception("File đã tồn tại: " + Rel(full) + " (dùng edit_file/write_file).");
-            string old = exists ? File.ReadAllText(full) : null;
-            var change = new FileChange { Path = Rel(full), OldContent = old, NewContent = content };
+            byte[] oldBytes = exists ? File.ReadAllBytes(full) : null;
+            string old = oldBytes == null ? null : DecodeBytes(oldBytes);
+            var change = new FileChange { Path = Rel(full), OldContent = old, OldBytes = oldBytes, NewContent = content };
             change.Diff = UnifiedDiff.Create(change.Path, old ?? "", content);
             if (!NeedApproval(createOnly ? "create_file" : "write_file",
                     (exists ? "Ghi đè " : "Tạo ") + change.Path, change,
                     exists ? ChangeKind.EditFile : ChangeKind.CreateFile))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
-            Checkpoints.RecordBeforeChange(change.Path, old);
+            Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
             Directory.CreateDirectory(Path.GetDirectoryName(full));
-            File.WriteAllText(full, content, new UTF8Encoding(false));
+            File.WriteAllBytes(full, EncodeLike(oldBytes, content));
             change.Applied = true;
             Changes.Add(change); result.Change = change;
             return "Đã " + (exists ? "ghi" : "tạo") + " " + change.Path + " (" + content.Length + " ký tự).";
@@ -221,16 +310,21 @@ namespace VibeLor.Core
             string oldText = (string)args["old_text"];
             string newText = (string)args["new_text"] ?? "";
             if (string.IsNullOrEmpty(oldText)) throw new Exception("Thiếu old_text.");
-            string content = File.ReadAllText(full);
+            byte[] oldBytes = File.ReadAllBytes(full);
+            string content = DecodeBytes(oldBytes);
             int idx = content.IndexOf(oldText, StringComparison.Ordinal);
             if (idx < 0)
             {
-                // Thử khớp sau khi chuẩn hóa xuống dòng
-                string norm = content.Replace("\r\n", "\n");
-                string normOld = oldText.Replace("\r\n", "\n");
-                idx = norm.IndexOf(normOld, StringComparison.Ordinal);
+                // Khớp theo kiểu xuống dòng của FILE (CRLF/LF), không đổi newline toàn file:
+                // chuyển old/new sang newline của file rồi tìm lại.
+                bool crlf = content.Contains("\r\n");
+                string convOld = crlf ? oldText.Replace("\r\n", "\n").Replace("\n", "\r\n")
+                                      : oldText.Replace("\r\n", "\n");
+                string convNew = crlf ? newText.Replace("\r\n", "\n").Replace("\n", "\r\n")
+                                      : newText.Replace("\r\n", "\n");
+                idx = content.IndexOf(convOld, StringComparison.Ordinal);
                 if (idx < 0) throw new Exception("Không tìm thấy old_text trong " + Rel(full) + ". Đọc lại file rồi sửa đúng nguyên văn.");
-                content = norm; oldText = normOld;
+                oldText = convOld; newText = convNew;
             }
             int second = content.IndexOf(oldText, idx + oldText.Length, StringComparison.Ordinal);
             if (second >= 0 && !((bool?)args["replace_all"] ?? false))
@@ -238,12 +332,12 @@ namespace VibeLor.Core
             string updated = ((bool?)args["replace_all"] ?? false)
                 ? content.Replace(oldText, newText)
                 : content.Substring(0, idx) + newText + content.Substring(idx + oldText.Length);
-            var change = new FileChange { Path = Rel(full), OldContent = content, NewContent = updated };
+            var change = new FileChange { Path = Rel(full), OldContent = content, OldBytes = oldBytes, NewContent = updated };
             change.Diff = UnifiedDiff.Create(change.Path, content, updated);
             if (!NeedApproval("edit_file", "Sửa " + change.Path, change, ChangeKind.EditFile))
                 throw new Exception("Người dùng từ chối thay đổi " + change.Path);
-            Checkpoints.RecordBeforeChange(change.Path, content);
-            File.WriteAllText(full, updated, new UTF8Encoding(false));
+            Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
+            File.WriteAllBytes(full, EncodeLike(oldBytes, updated));
             change.Applied = true;
             Changes.Add(change); result.Change = change;
             return "Đã sửa " + change.Path + ".";
@@ -253,13 +347,14 @@ namespace VibeLor.Core
         {
             string full = ResolvePath((string)args["path"]);
             if (!File.Exists(full)) throw new Exception("Không thấy file: " + Rel(full));
-            string old = File.ReadAllText(full);
-            var change = new FileChange { Path = Rel(full), OldContent = old, NewContent = "", Deleted = true };
+            byte[] oldBytes = File.ReadAllBytes(full);
+            string old = DecodeBytes(oldBytes);
+            var change = new FileChange { Path = Rel(full), OldContent = old, OldBytes = oldBytes, NewContent = "", Deleted = true };
             change.Diff = UnifiedDiff.Create(change.Path, old, "");
             // Xóa chỉ tự duyệt khi user tick riêng AutoApproveDeleteFile (hoặc FullAuto)
             if (!NeedApproval("delete_file", "XÓA " + change.Path, change, ChangeKind.DeleteFile))
                 throw new Exception("Người dùng từ chối xóa " + change.Path);
-            Checkpoints.RecordBeforeChange(change.Path, old);
+            Checkpoints.RecordBeforeChangeBytes(change.Path, oldBytes);
             File.Delete(full);
             change.Applied = true;
             Changes.Add(change); result.Change = change;
@@ -270,14 +365,24 @@ namespace VibeLor.Core
         {
             if (Changes.Count == 0) throw new Exception("Chưa có thay đổi nào để hoàn tác.");
             var c = Changes[Changes.Count - 1];
-            Changes.RemoveAt(Changes.Count - 1);
             string full = ResolvePath(c.Path);
+            // Không ghi đè sửa tay của user sau lượt agent: nội dung hiện tại phải khớp
+            // đúng trạng thái agent để lại, lệch thì báo rõ thay vì nuốt mất sửa tay.
+            if (c.Deleted)
+            {
+                if (File.Exists(full))
+                    throw new Exception("File " + c.Path + " đã được tạo lại sau khi agent xóa — không hoàn tác để tránh ghi đè.");
+            }
+            else if (!File.Exists(full) || DecodeBytes(File.ReadAllBytes(full)) != (c.NewContent ?? ""))
+                throw new Exception("File " + c.Path + " đã thay đổi sau lượt agent — không hoàn tác để tránh mất sửa tay. Dùng Checkpoint nếu vẫn muốn khôi phục.");
             if (c.OldContent == null) { if (File.Exists(full)) File.Delete(full); }
             else
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(full));
-                File.WriteAllText(full, c.OldContent, new UTF8Encoding(false));
+                if (c.OldBytes != null) File.WriteAllBytes(full, c.OldBytes);
+                else File.WriteAllText(full, c.OldContent, new UTF8Encoding(false));
             }
+            Changes.RemoveAt(Changes.Count - 1);
         }
 
         private string RunTerminal(JObject args)
@@ -288,38 +393,58 @@ namespace VibeLor.Core
                 throw new Exception("Người dùng từ chối chạy lệnh.");
             bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
             return RunProcess(isWindows ? "cmd.exe" : "/bin/bash",
-                isWindows ? "/c " + command : "-c \"" + command.Replace("\"", "\\\"") + "\"",
+                isWindows ? "/c chcp 65001>nul & " + command : "-c \"" + command.Replace("\"", "\\\"") + "\"",
                 Root, _s.TerminalTimeoutSeconds);
+        }
+
+        // Tìm MSBuild của VS2022 (17.x) — msbuild thường KHÔNG có trên PATH của tiến trình VS,
+        // và dotnet build không build được project classic/net48/VSIX.
+        internal static string FindVs2022MsBuild()
+        {
+            bool win = Environment.OSVersion.Platform == PlatformID.Win32NT;
+            if (!win) return null;
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            foreach (var baseDir in new[] { pf, pf86 })
+            {
+                if (string.IsNullOrEmpty(baseDir)) continue;
+                foreach (var edition in new[] { "Professional", "Enterprise", "Community", "BuildTools" })
+                {
+                    string candidate = Path.Combine(baseDir, "Microsoft Visual Studio", "2022", edition,
+                        "MSBuild", "Current", "Bin", "MSBuild.exe");
+                    if (File.Exists(candidate)) return candidate;
+                }
+            }
+            return null;
         }
 
         private string BuildOrTest(JObject args, bool test)
         {
             string target = (string)args["target"];
             string config = (string)args["configuration"] ?? "Debug";
+            // Whitelist configuration: nối thẳng vào lệnh shell là command injection
+            // né qua tick BuildTest (không qua duyệt Terminal).
+            if (!Regex.IsMatch(config, @"^[A-Za-z0-9 _\.\-]{1,40}$"))
+                throw new Exception("configuration không hợp lệ: " + config + " (chỉ chữ/số/dấu cách/gạch).");
             if (!NeedApproval(test ? "run_tests" : "build_solution",
                     (test ? "Chạy test " : "Build ") + (target ?? "solution"), null, ChangeKind.BuildTest))
                 throw new Exception("Người dùng từ chối.");
-            string cmd;
-            if (!string.IsNullOrWhiteSpace(target))
-            {
-                string full = ResolvePath(target);
-                cmd = test ? "dotnet test \"" + full + "\" -c " + config
-                           : "dotnet build \"" + full + "\" -c " + config;
-            }
+            string full = null;
+            if (!string.IsNullOrWhiteSpace(target)) full = ResolvePath(target);
             else
             {
-                // Tìm .sln trong root, ưu tiên msbuild trên Windows (VS2022), fallback dotnet
-                string sln = null;
-                foreach (var f in Directory.GetFiles(Root, "*.sln")) { sln = f; break; }
-                bool isWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
-                if (test) cmd = "dotnet test" + (sln != null ? " \"" + sln + "\"" : "") + " -c " + config;
-                else if (isWindows && sln != null)
-                    cmd = "msbuild \"" + sln + "\" /p:Configuration=" + config + " /m /v:m";
-                else cmd = "dotnet build" + (sln != null ? " \"" + sln + "\"" : "") + " -c " + config;
+                foreach (var f in Directory.GetFiles(Root, "*.sln")) { full = f; break; }
             }
             bool win = Environment.OSVersion.Platform == PlatformID.Win32NT;
-            return RunProcess(win ? "cmd.exe" : "/bin/bash",
-                win ? "/c " + cmd : "-c \"" + cmd.Replace("\"", "\\\"") + "\"", Root, 600);
+            string msbuild = FindVs2022MsBuild();
+            bool classic = full != null && full.EndsWith(".sln", StringComparison.OrdinalIgnoreCase);
+            if (!test && win && msbuild != null && full != null)
+                return RunProcess(msbuild, "\"" + full + "\" /p:Configuration=\"" + config + "\" /m /v:m /restore", Root, 600);
+            if (test)
+                return RunProcess("dotnet", "test" + (full != null ? " \"" + full + "\"" : "") + " -c \"" + config + "\"", Root, 600);
+            if (win && classic && msbuild == null)
+                throw new Exception("Không tìm thấy MSBuild của Visual Studio 2022 để build .sln (dotnet build không build được project classic/net48). Kiểm tra VS2022 đã cài workload phát triển extension/.NET desktop chưa.");
+            return RunProcess("dotnet", "build" + (full != null ? " \"" + full + "\"" : "") + " -c \"" + config + "\"", Root, 600);
         }
 
         public string RunProcess(string fileName, string arguments, string workDir, int timeoutSeconds)
@@ -339,19 +464,55 @@ namespace VibeLor.Core
             using (var p = new Process { StartInfo = psi })
             {
                 var sb = new StringBuilder();
-                p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
-                p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (sb) sb.AppendLine(e.Data); };
+                Action<string> append = line =>
+                {
+                    if (line == null) return;
+                    lock (sb) { if (sb.Length < 200000) sb.AppendLine(line); }
+                };
+                p.OutputDataReceived += (s, e) => append(e.Data);
+                p.ErrorDataReceived += (s, e) => append(e.Data);
                 p.Start();
                 p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                if (!p.WaitForExit(timeoutSeconds * 1000))
+                var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+                while (!p.WaitForExit(200))
                 {
-                    try { p.Kill(); } catch { }
-                    throw new Exception("Lệnh quá " + timeoutSeconds + "s, đã dừng. Output:\n" + Truncate(sb.ToString(), 8000));
+                    if (Cancellation.IsCancellationRequested)
+                    {
+                        KillTree(p);
+                        throw new OperationCanceledException(Cancellation);
+                    }
+                    if (DateTime.UtcNow > deadline)
+                    {
+                        KillTree(p);
+                        string partial; lock (sb) partial = sb.ToString();
+                        throw new Exception("Lệnh quá " + timeoutSeconds + "s, đã dừng cả cây tiến trình. Output:\n" + Truncate(partial, 8000));
+                    }
                 }
                 p.WaitForExit();
-                string output = sb.ToString();
+                string output; lock (sb) output = sb.ToString();
                 return "exit=" + p.ExitCode + "\n" + (output.Length == 0 ? "(không có output)" : output);
             }
+        }
+
+        private static void KillTree(Process p)
+        {
+            try
+            {
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    // Kill() chỉ giết cmd cha; msbuild/dotnet/node con vẫn sống khóa file.
+                    var killer = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "taskkill",
+                        Arguments = "/PID " + p.Id + " /T /F",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                    if (killer != null) killer.WaitForExit(5000);
+                }
+            }
+            catch { }
+            try { if (!p.HasExited) p.Kill(); } catch { }
         }
 
         public static string Truncate(string s, int max)

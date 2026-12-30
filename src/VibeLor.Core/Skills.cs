@@ -154,9 +154,30 @@ namespace VibeLor.Core
                 try
                 {
                     string dest = Path.Combine(targetDir, Path.GetFileName(src));
+                    string hashFile = dest + ".vibelor-hash";
                     byte[] srcBytes = File.ReadAllBytes(src);
-                    if (!File.Exists(dest) || !BytesEqual(srcBytes, File.ReadAllBytes(dest)))
+                    string srcHash = HashBytes(srcBytes);
+                    if (!File.Exists(dest))
+                    {
                         File.WriteAllBytes(dest, srcBytes);
+                        File.WriteAllText(hashFile, srcHash);
+                    }
+                    else
+                    {
+                        string destHash = HashBytes(File.ReadAllBytes(dest));
+                        string seededHash = File.Exists(hashFile) ? File.ReadAllText(hashFile).Trim() : null;
+                        // Chỉ ghi đè khi file đích đúng bản VibeLor đã seed lần trước;
+                        // user đã sửa tay thì giữ nguyên, không nuốt sửa đổi.
+                        if (seededHash != null && destHash == seededHash && destHash != srcHash)
+                        {
+                            File.WriteAllBytes(dest, srcBytes);
+                            File.WriteAllText(hashFile, srcHash);
+                        }
+                        else if (seededHash == null && destHash == srcHash)
+                        {
+                            File.WriteAllText(hashFile, srcHash);
+                        }
+                    }
                 }
                 catch { }
             }
@@ -173,6 +194,12 @@ namespace VibeLor.Core
                 }
                 catch { }
             }
+        }
+
+        private static string HashBytes(byte[] bytes)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
         }
 
         private static bool BytesEqual(byte[] a, byte[] b)
@@ -206,7 +233,7 @@ namespace VibeLor.Core
 
         public static Skill ParseSkillMarkdown(string fileStem, string raw)
         {
-            string norm = (raw ?? "").Replace("\r\n", "\n");
+            string norm = (raw ?? "").TrimStart('\uFEFF').Replace("\r\n", "\n");
             string id = fileStem;
             string title = null;
             string description = null;
@@ -229,8 +256,10 @@ namespace VibeLor.Core
                         int colon = line.IndexOf(':');
                         if (colon <= 0) continue;
                         string key = line.Substring(0, colon).Trim().ToLowerInvariant();
-                        string val = line.Substring(colon + 1).Trim();
+                        string val = line.Substring(colon + 1).Trim().Trim('"', '\'');
                         if (val.Length == 0) continue;
+                        if (val.StartsWith("[") && val.EndsWith("]"))
+                            val = val.Substring(1, val.Length - 2);
                         switch (key)
                         {
                             case "id": id = val; break;
@@ -355,7 +384,7 @@ namespace VibeLor.Core
         {
             var all = LoadAll(userSkillsFolder);
             var selection = new SkillSelection();
-            string t = (task ?? "").ToLowerInvariant();
+            string t = NormalizeForMatch(task);
 
             Skill bestSpecialist = null;
             int bestScore = 0;
@@ -380,6 +409,23 @@ namespace VibeLor.Core
             return selection;
         }
 
+        public static string NormalizeForMatch(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            string decomposed = s.ToLowerInvariant().Normalize(System.Text.NormalizationForm.FormD);
+            var sb = new StringBuilder();
+            foreach (char c in decomposed)
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    sb.Append(c == 'đ' ? 'd' : c);
+            return sb.ToString();
+        }
+
+        private static bool IsAscii(string s)
+        {
+            foreach (char c in s) if (c > 127) return false;
+            return true;
+        }
+
         private static int ScoreSpecialist(Skill s, string lowerTask)
         {
             if (string.IsNullOrEmpty(lowerTask) || s.Keywords == null || s.Keywords.Length == 0) return 0;
@@ -387,9 +433,12 @@ namespace VibeLor.Core
             int specificity = 0;
             foreach (var rawKw in s.Keywords)
             {
-                string kw = (rawKw ?? "").Trim().ToLowerInvariant();
+                string kw = NormalizeForMatch(rawKw);
                 if (kw.Length == 0) continue;
-                if (lowerTask.Contains(kw))
+                bool hit = kw.Length <= 4 && IsAscii(kw)
+                    ? System.Text.RegularExpressions.Regex.IsMatch(lowerTask, @"(?<![a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(kw) + @"(?![a-z0-9])")
+                    : lowerTask.Contains(kw);
+                if (hit)
                 {
                     hits++;
                     specificity += kw.Length >= 5 ? 2 : 1;
@@ -448,7 +497,7 @@ namespace VibeLor.Core
             string mode = s.Mode == AgentMode.Plan
                 ? "CHẾ ĐỘ PLAN: chỉ đọc code và lập kế hoạch chi tiết, KHÔNG sửa file, KHÔNG chạy lệnh ghi."
                 : s.Mode == AgentMode.Chat
-                ? "CHẾ ĐỘ CHAT: trả lời/giải thích, chỉ đọc file khi cần, không sửa file trừ khi người dùng yêu cầu rõ."
+                ? "CHẾ ĐỘ CHAT: trả lời/giải thích dựa trên ngữ cảnh đã có, KHÔNG có tool trong chế độ này, không sửa file."
                 : "CHẾ ĐỘ AGENT: tự làm A-Z bằng tool cho tới khi xong và build/test đạt, hoặc kẹt thật thì báo rõ.";
 
             var sb = new StringBuilder();
@@ -491,7 +540,7 @@ namespace VibeLor.Core
                 sb.AppendLine(selection.Specialist.Body);
             }
 
-            if (!s.NativeToolCalling)
+            if (!s.NativeToolCalling && s.Mode != AgentMode.Chat)
             {
                 sb.AppendLine();
                 sb.AppendLine("GỌI TOOL BẰNG JSON: khi cần tool, trả DUY NHẤT một khối ```json {\"tool\":\"tên\",\"args\":{...}} ``` rồi dừng. Hệ thống trả kết quả ở tin nhắn sau.");

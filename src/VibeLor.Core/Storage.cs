@@ -25,14 +25,34 @@ namespace VibeLor.Core
 
         public string DefaultSkillsFolder { get { return Path.Combine(AppDir, "skills"); } }
 
+        private string ProtectSecret(string value, string field)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            if (_protect == null)
+                throw new Exception("Không lưu " + field + " dạng rõ: host chưa cấp hàm mã hóa (DPAPI).");
+            return _protect(value);
+        }
+
+        private static void WriteAtomic(string path, string text)
+        {
+            string tmp = path + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            File.WriteAllText(tmp, text);
+            if (File.Exists(path)) File.Replace(tmp, path, null);
+            else File.Move(tmp, path);
+        }
+
         public void SaveSettings(AiSettings s)
         {
             var o = JObject.FromObject(s);
-            string key = (string)o["ApiKey"];
-            o.Remove("ApiKey");
-            if (!string.IsNullOrEmpty(key))
-                o["ApiKeyProtected"] = _protect != null ? _protect(key) : key;
-            File.WriteAllText(Path.Combine(AppDir, "settings.json"), o.ToString(Formatting.Indented));
+            // Mọi secret đều mã hóa: API key, mật khẩu trong ProxyUrl, token trong header phụ.
+            foreach (var field in new[] { "ApiKey", "ProxyUrl", "ExtraHeadersJson" })
+            {
+                string value = (string)o[field];
+                o.Remove(field);
+                string prot = ProtectSecret(value, field);
+                if (prot != null) o[field + "Protected"] = prot;
+            }
+            WriteAtomic(Path.Combine(AppDir, "settings.json"), o.ToString(Formatting.Indented));
         }
 
         public AiSettings LoadSettings()
@@ -42,18 +62,48 @@ namespace VibeLor.Core
             try
             {
                 var o = JObject.Parse(File.ReadAllText(path));
-                string protectedKey = (string)o["ApiKeyProtected"];
-                o.Remove("ApiKeyProtected");
+                var protectedValues = new System.Collections.Generic.Dictionary<string, string>();
+                foreach (var field in new[] { "ApiKey", "ProxyUrl", "ExtraHeadersJson" })
+                {
+                    protectedValues[field] = (string)o[field + "Protected"];
+                    o.Remove(field + "Protected");
+                }
                 bool hasGranular = o["AutoApproveEditFile"] != null;
                 var s = o.ToObject<AiSettings>() ?? new AiSettings();
                 // Settings cũ (chưa có tick từng loại): suy tick từ preset Ask/AutoEdit/FullAuto đã lưu.
                 if (!hasGranular) s.ApplyApprovalPreset(s.Approval);
-                if (!string.IsNullOrEmpty(protectedKey))
-                    s.ApiKey = _unprotect != null ? _unprotect(protectedKey) : protectedKey;
+                // Bản cũ lưu ProxyUrl/ExtraHeadersJson dạng rõ: đọc được, lần Save sau tự mã hóa.
+                foreach (var field in new[] { "ApiKey", "ProxyUrl", "ExtraHeadersJson" })
+                {
+                    string prot = protectedValues[field];
+                    if (string.IsNullOrEmpty(prot)) continue;
+                    if (_unprotect == null) throw new Exception("Thiếu hàm giải mã secret " + field);
+                    string plain = _unprotect(prot);
+                    if (string.IsNullOrEmpty(plain))
+                        throw new Exception("Không giải mã được " + field + " (DPAPI user khác/blob hỏng). File settings gốc được giữ nguyên, không ghi đè.");
+                    if (field == "ApiKey") s.ApiKey = plain;
+                    else if (field == "ProxyUrl") s.ProxyUrl = plain;
+                    else s.ExtraHeadersJson = plain;
+                }
+                // Chuẩn hóa enum lạ từ JSON sửa tay để UI/agent không lệch nhau
+                if (!Enum.IsDefined(typeof(ApprovalMode), s.Approval)) s.ApplyApprovalPreset(ApprovalMode.Ask);
+                if (!Enum.IsDefined(typeof(AgentMode), s.Mode)) s.Mode = AgentMode.Agent;
                 if (string.IsNullOrWhiteSpace(s.SkillsFolder)) s.SkillsFolder = DefaultSkillsFolder;
                 return s;
             }
-            catch { return new AiSettings { SkillsFolder = DefaultSkillsFolder }; }
+            catch (Exception ex)
+            {
+                // Không reset im lặng rồi ghi đè mất key: sao lưu file hỏng + báo qua log cạnh settings.
+                try
+                {
+                    string backup = path + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                    if (!File.Exists(backup)) File.Copy(path, backup);
+                    File.AppendAllText(Path.Combine(AppDir, "settings-load.log"),
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + ex.Message + " (backup: " + backup + ")" + Environment.NewLine);
+                }
+                catch { }
+                return new AiSettings { SkillsFolder = DefaultSkillsFolder };
+            }
         }
 
         public class SessionInfo
@@ -66,7 +116,8 @@ namespace VibeLor.Core
 
         public string SaveSession(string id, List<ChatMessage> history)
         {
-            if (string.IsNullOrEmpty(id)) id = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            if (string.IsNullOrEmpty(id)) id = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            ValidateSessionId(id);
             string title = "Phiên chat";
             foreach (var m in history)
                 if (m.Role == "user" && !string.IsNullOrEmpty(m.Content))
@@ -82,12 +133,19 @@ namespace VibeLor.Core
                 ["updated"] = DateTime.Now.ToString("o"),
                 ["messages"] = JArray.FromObject(history)
             };
-            File.WriteAllText(Path.Combine(AppDir, "sessions", id + ".json"), o.ToString(Formatting.None));
+            WriteAtomic(Path.Combine(AppDir, "sessions", id + ".json"), o.ToString(Formatting.None));
             return id;
+        }
+
+        private static void ValidateSessionId(string id)
+        {
+            if (string.IsNullOrEmpty(id) || !System.Text.RegularExpressions.Regex.IsMatch(id, @"^[\w\-]+$"))
+                throw new Exception("Session id không hợp lệ: " + id);
         }
 
         public List<ChatMessage> LoadSession(string id)
         {
+            ValidateSessionId(id);
             string path = Path.Combine(AppDir, "sessions", id + ".json");
             if (!File.Exists(path)) return new List<ChatMessage>();
             var o = JObject.Parse(File.ReadAllText(path));
@@ -102,9 +160,12 @@ namespace VibeLor.Core
                 try
                 {
                     var o = JObject.Parse(File.ReadAllText(f));
+                    string sid = (string)o["id"];
+                    if (string.IsNullOrEmpty(sid) ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(sid, @"^[\w\-]+$")) continue;
                     list.Add(new SessionInfo
                     {
-                        Id = (string)o["id"],
+                        Id = sid,
                         Title = (string)o["title"],
                         Updated = DateTime.Parse((string)o["updated"]),
                         MessageCount = (o["messages"] as JArray)?.Count ?? 0
@@ -118,6 +179,7 @@ namespace VibeLor.Core
 
         public void DeleteSession(string id)
         {
+            ValidateSessionId(id);
             string path = Path.Combine(AppDir, "sessions", id + ".json");
             if (File.Exists(path)) File.Delete(path);
         }
