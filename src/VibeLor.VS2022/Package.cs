@@ -13,7 +13,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.11")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.12")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -97,7 +97,7 @@ namespace VibeLor.VS2022
             }
         }
 
-        private static void LogLoadError(string appDir, Exception ex)
+        internal static void LogLoadError(string appDir, Exception ex)
         {
             try
             {
@@ -122,7 +122,28 @@ namespace VibeLor.VS2022
         private void AddCommand(OleMenuCommandService service, int id, EventHandler handler)
         {
             var commandId = new CommandID(Guids.CommandSet, id);
-            service.AddCommand(new MenuCommand(handler, commandId));
+            // Bọc mọi lệnh: exception trong handler (vd dựng tool window lỗi) không được
+            // thoát ra shell VS thành hộp thoại cụt "Exception has been thrown by the
+            // target of an invocation" — ghi log đầy đủ inner exception + hiện nguyên nhân.
+            service.AddCommand(new MenuCommand((sender, e) =>
+            {
+                try { handler(sender, e); }
+                catch (Exception ex) { ReportError(ex); }
+            }, commandId));
+        }
+
+        internal static void ReportError(Exception ex)
+        {
+            string appDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "VibeLor", "VS2022");
+            LogLoadError(appDir, ex);
+            var inner = ex;
+            while (inner.InnerException != null) inner = inner.InnerException;
+            System.Windows.MessageBox.Show(
+                "VibeLor gặp lỗi: " + inner.GetType().Name + ": " + inner.Message +
+                "\n\nChi tiết đầy đủ trong: " + Path.Combine(appDir, "package-load.log"),
+                "VibeLor", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Warning);
         }
 
         internal void ShowToolWindow()
@@ -182,9 +203,33 @@ namespace VibeLor.VS2022
                 settings = storage.LoadSettings();
                 host = null;
             }
-            var chat = new ChatControl(storage, settings, host);
-            if (package != null) package.Chat = chat;
-            Content = chat;
+            try
+            {
+                var chat = new ChatControl(storage, settings, host);
+                if (package != null) package.Chat = chat;
+                Content = chat;
+            }
+            catch (Exception ex)
+            {
+                // Constructor tool window ném lỗi -> VS chỉ hiện "Exception has been
+                // thrown by the target of an invocation" không rõ nguyên nhân.
+                // Bắt tại đây: ghi log inner đầy đủ, hiện lỗi ngay trong tab.
+                string appDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "VibeLor", "VS2022");
+                VibeLorPackage.LogLoadError(appDir, ex);
+                var inner = ex;
+                while (inner.InnerException != null) inner = inner.InnerException;
+                Content = new System.Windows.Controls.TextBlock
+                {
+                    Text = "VibeLor không dựng được giao diện.\n\n" +
+                           inner.GetType().Name + ": " + inner.Message +
+                           "\n\nChi tiết: " + Path.Combine(appDir, "package-load.log") +
+                           "\nGửi file log này cho người sửa extension.",
+                    TextWrapping = System.Windows.TextWrapping.Wrap,
+                    Margin = new System.Windows.Thickness(16)
+                };
+            }
         }
     }
 }

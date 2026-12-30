@@ -71,7 +71,9 @@ jobs:
           # GUID guidSHLMainMenu phải đúng nguyên văn vsshlids.h: bản ≤1.2.7 ghi
           # {d309f791-d603-4a4d-8322-09d137a738ce} (bịa) nên mã menu đúng vẫn bị
           # shell bỏ qua cả 3 nhóm — cài 1.2.6 không thấy View > Other Windows.
-          if ($vsct -match 'd309f791-d603') {
+          # Chỉ kiểm tra dòng GuidSymbol thật, không kiểm tra chữ trong comment vsct
+          # (comment lịch sử lỗi có nhắc GUID sai — match trần sẽ tự giết CI).
+          if ($vsct -match 'name="guidSHLMainMenu" value="\{d309f791-d603') {
             throw "vsct còn GUID guidSHLMainMenu bịa d309f791-d603... — phải là d309f791-903f-11d0-9efc-00a0c911004f (vsshlids.h)"
           }
           foreach ($need in @(
@@ -87,11 +89,12 @@ jobs:
           }
           # Phím tắt không được trùng mặc định VS: Ctrl+Alt+I = Debug.Immediate,
           # Ctrl+Alt+Space = Edit.ToggleCompletionMode. Đúng phải là bản có Shift.
-          if ($vsct -match 'Ctrl\+Alt\+I"' -or $vsct -match 'Ctrl\+Alt\+Space"') {
+          # Kiểm tra KeyBinding thật (mod1), không kiểm tra chữ trong comment vsct.
+          if ($vsct -match 'mod1="Control Alt"') {
             throw "vsct dùng phím tắt trùng mặc định VS (Ctrl+Alt+I / Ctrl+Alt+Space) — phải là Ctrl+Alt+Shift+I / Ctrl+Alt+Shift+Space"
           }
-          foreach ($need in @('Ctrl+Alt+Shift+I', 'Ctrl+Alt+Shift+Space')) {
-            if ($vsct -notmatch [regex]::Escape($need)) { throw "vsct thiếu phím tắt '$need'" }
+          foreach ($need in @('key1="I" mod1="Control Alt Shift"', 'key1="Space" mod1="Control Alt Shift"')) {
+            if ($vsct -notmatch [regex]::Escape($need)) { throw "vsct thiếu KeyBinding '$need'" }
           }
           # Identity Language phải là culture hợp lệ (en-US): "neutral" làm build trên
           # VS2022 17.9.5 chết GetDeploymentPathFromVsixManifest "neutral is an invalid
@@ -110,7 +113,11 @@ jobs:
           # Version manifest và InstalledProductRegistration phải khớp nhau
           $package = Get-Content src/VibeLor.VS2022/Package.cs -Raw
           $mv = [regex]::Match($manifest, 'Identity[^>]*Version="([0-9.]+)"').Groups[1].Value
-          $pv = [regex]::Match($package, 'InstalledProductRegistration\([^)]*"([0-9.]+)"\)').Groups[1].Value
+          # KHÔNG dùng [^)]* ở đây: mô tả trong InstalledProductRegistration chứa dấu
+          # ngoặc "(Qwen 3.8 / gateway nội bộ)" nên [^)]* dừng trước version, regex
+          # không khớp, guard báo lệch version và giết CI mọi bản 1.2.7-1.2.11 —
+          # release mới nhất kẹt ở 1.2.6 (bản lỗi GUID menu, cài không thấy tool).
+          $pv = [regex]::Match($package, 'InstalledProductRegistration\([^\r\n]*"([0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
           if (-not $mv -or $mv -ne $pv) { throw "Version lệch: manifest=$mv Package.cs=$pv" }
           Write-Host "Menu/tool window + phím tắt + version guard OK ($mv)"
 
