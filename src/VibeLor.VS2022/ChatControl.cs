@@ -61,7 +61,7 @@ namespace VibeLor.VS2022
             ShowWelcome();
         }
 
-        private Agent NewAgent() { return new Agent(_settings, _host, new UiApprovalHandler()); }
+        private Agent NewAgent() { return new Agent(_settings, _host, new UiApprovalHandler(), new UiChoiceHandler()); }
 
         /// <summary>Tool window có thể được VS dựng trước khi package init xong (orphan):
         /// khi package sẵn sàng thì gắn storage/settings/host thật vào, giữ nguyên lịch sử.</summary>

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using Microsoft.VisualStudio.Shell;
@@ -174,6 +176,141 @@ namespace VibeLor.VS2022
             {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 return ApprovalDialog.Ask(toolName, description, change);
+            });
+        }
+    }
+
+    /// <summary>Hộp chọn phương án kiểu Cline (ask_followup_question): AI gợi ý list
+    /// phương án kèm hệ quả/đánh đổi, người dùng bấm chọn một (hoặc phím số 1-6),
+    /// agent thực thi đúng phương án đã chọn. Esc/Hủy = không chọn, agent dừng lại
+    /// không tự làm phương án nào. Không đặt nút mặc định Enter để tránh chọn nhầm
+    /// khi đang gõ chat đúng lúc hộp hiện.</summary>
+    internal class ChoiceDialog : Window
+    {
+        public ChoiceOption Selected { get; private set; }
+
+        public ChoiceDialog(string question, List<ChoiceOption> options)
+        {
+            Title = "VibeLor — Chọn phương án";
+            var work = SystemParameters.WorkArea;
+            Width = Math.Min(640, Math.Max(400, work.Width - 40));
+            MaxHeight = Math.Max(320, work.Height - 40);
+            SizeToContent = SizeToContent.Height;
+            MinWidth = 400;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Theme.ToolWindow(this);
+
+            var root = new DockPanel { Margin = new Thickness(14, 12, 14, 14) };
+
+            var header = new StackPanel { Margin = new Thickness(2, 0, 0, 10) };
+            header.Children.Add(Theme.RoleHeader("AI gợi ý — chọn một phương án", Theme.Accent));
+            header.Children.Add(Theme.Text(question ?? "", 13.5, true));
+            DockPanel.SetDock(header, Dock.Top);
+            root.Children.Add(header);
+
+            var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var cancel = Theme.Button("Hủy — chưa chọn");
+            cancel.IsCancel = true;
+            cancel.Margin = new Thickness(0);
+            cancel.Click += (s2, e) => { Selected = null; Close(); };
+            DockPanel.SetDock(cancel, Dock.Right);
+            footer.Children.Add(cancel);
+            var keys = Theme.Text("Bấm phương án hoặc phím 1-" + options.Count + " · Esc = hủy", 11.5, false, true);
+            keys.VerticalAlignment = VerticalAlignment.Center;
+            keys.Margin = new Thickness(0, 0, 10, 0);
+            footer.Children.Add(keys);
+            DockPanel.SetDock(footer, Dock.Bottom);
+            root.Children.Add(footer);
+
+            var list = new StackPanel();
+            for (int i = 0; i < options.Count; i++)
+            {
+                var opt = options[i];
+                var content = new StackPanel();
+                var labelRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var num = new Border
+                {
+                    Background = Theme.AccentSoftBg,
+                    BorderBrush = Theme.Accent,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(7, 1, 7, 2),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Child = new TextBlock
+                    {
+                        Text = (i + 1).ToString(),
+                        FontFamily = Theme.UiFont,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Theme.Accent
+                    }
+                };
+                labelRow.Children.Add(num);
+                var label = Theme.Text(opt.Label ?? "", 12.5, true);
+                label.VerticalAlignment = VerticalAlignment.Center;
+                labelRow.Children.Add(label);
+                content.Children.Add(labelRow);
+                if (!string.IsNullOrEmpty(opt.Description))
+                {
+                    var desc = Theme.Text(opt.Description, 11.5, false, true);
+                    desc.Margin = new Thickness(32, 3, 0, 0);
+                    content.Children.Add(desc);
+                }
+                var btn = Theme.Button("");
+                btn.Content = content;
+                btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+                btn.Padding = new Thickness(10, 8, 10, 9);
+                btn.Margin = new Thickness(0, 0, 0, 8);
+                btn.Click += (s2, e) => { Selected = opt; Close(); };
+                list.Children.Add(btn);
+            }
+            root.Children.Add(new ScrollViewer
+            {
+                Content = list,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            });
+            Content = root;
+
+            PreviewKeyDown += (s2, e) =>
+            {
+                int idx = -1;
+                if (e.Key >= Key.D1 && e.Key <= Key.D6) idx = e.Key - Key.D1;
+                else if (e.Key >= Key.NumPad1 && e.Key <= Key.NumPad6) idx = e.Key - Key.NumPad1;
+                if (idx >= 0 && idx < options.Count)
+                {
+                    Selected = options[idx];
+                    e.Handled = true;
+                    Close();
+                }
+            };
+        }
+
+        public static ChoiceOption Ask(string question, List<ChoiceOption> options)
+        {
+            var dlg = new ChoiceDialog(question, options);
+            var owner = Application.Current != null ? Application.Current.MainWindow : null;
+            if (owner != null && owner.IsLoaded)
+            {
+                dlg.Owner = owner;
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            dlg.ShowDialog();
+            return dlg.Selected;
+        }
+    }
+
+    internal class UiChoiceHandler : IChoiceHandler
+    {
+        public ChoiceOption Choose(string question, List<ChoiceOption> options)
+        {
+            if (ThreadHelper.CheckAccess())
+                return ChoiceDialog.Ask(question, options);
+            return ThreadHelper.JoinableTaskFactory.Run(async () =>
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                return ChoiceDialog.Ask(question, options);
             });
         }
     }

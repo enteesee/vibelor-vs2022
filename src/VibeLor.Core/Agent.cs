@@ -20,11 +20,12 @@ namespace VibeLor.Core
         public readonly List<ChatMessage> History = new List<ChatMessage>();
         public UsageInfo TotalUsage = new UsageInfo();
 
-        public Agent(AiSettings settings, IHostServices host, IApprovalHandler approval)
+        public Agent(AiSettings settings, IHostServices host, IApprovalHandler approval,
+            IChoiceHandler choice = null)
         {
             _s = settings; _host = host;
             _api = new ApiClient(settings);
-            Tools = new ToolExecutor(settings, host, approval);
+            Tools = new ToolExecutor(settings, host, approval, choice);
         }
 
         public void Reset() { History.Clear(); TotalUsage = new UsageInfo(); }
@@ -54,7 +55,7 @@ namespace VibeLor.Core
                 {
                     string name = (string)t["function"]["name"];
                     if (name == "read_file" || name == "list_files" || name == "search_text" ||
-                        name == "git_status" || name == "get_diagnostics")
+                        name == "git_status" || name == "get_diagnostics" || name == "ask_user_options")
                         toolDefs.Add(t);
                 }
             }
@@ -298,6 +299,7 @@ namespace VibeLor.Core
                     case "run_terminal": return "Chạy: " + ToolExecutor.Truncate((string)a["command"], 120);
                     case "build_solution": return "Build " + (a["target"] ?? "solution");
                     case "run_tests": return "Chạy test " + (a["target"] ?? "");
+                    case "ask_user_options": return "Hỏi chọn phương án: " + ToolExecutor.Truncate((string)a["question"], 120);
                     default: return call.Name;
                 }
             }

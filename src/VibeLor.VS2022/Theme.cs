@@ -159,8 +159,15 @@ namespace VibeLor.VS2022
 
         // ---------- Nút ----------
 
+        // LƯU Ý SỐNG CÒN: mọi template XamlReader.Parse dùng x:Name BẮT BUỘC khai báo
+        // xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ở thẻ gốc. Thiếu là
+        // static initializer của Theme ném XamlParseException "'x' is an undeclared
+        // prefix" ngay lần chạm Theme đầu tiên — mọi lệnh mở VibeLor/Cài đặt/Chat mới
+        // đều chết "Exception has been thrown by the target of an invocation"
+        // (dính thật trên VS2022 17.9.5, log 30/12/2026). CI guard chặn tái phát.
+
         private static readonly ControlTemplate ButtonTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"Button\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
             "    <Grid>" +
@@ -242,7 +249,7 @@ namespace VibeLor.VS2022
         // ---------- Ô nhập ----------
 
         private static readonly ControlTemplate TextBoxTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"TextBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"TextBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
@@ -257,7 +264,7 @@ namespace VibeLor.VS2022
             "</ControlTemplate>");
 
         private static readonly ControlTemplate PasswordBoxTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"PasswordBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"PasswordBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"{TemplateBinding Background}\" BorderBrush=\"{TemplateBinding BorderBrush}\"" +
             "          BorderThickness=\"{TemplateBinding BorderThickness}\" CornerRadius=\"6\" SnapsToDevicePixels=\"True\">" +
             "    <ScrollViewer x:Name=\"PART_ContentHost\" Margin=\"{TemplateBinding Padding}\"" +
@@ -312,7 +319,7 @@ namespace VibeLor.VS2022
 
         // ComboBox theo theme VS (tránh lỗi WPF Aero nền xám sáng / chữ trắng tàng hình ở theme tối).
         private static readonly ControlTemplate ComboBoxTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"ComboBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"ComboBox\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Grid SnapsToDevicePixels=\"True\">" +
             "    <ToggleButton x:Name=\"toggle\" Focusable=\"False\" ClickMode=\"Press\"" +
             "                  IsChecked=\"{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}\">" +
@@ -362,7 +369,7 @@ namespace VibeLor.VS2022
             "</ControlTemplate>");
 
         private static readonly ControlTemplate ComboBoxItemTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"ComboBoxItem\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"ComboBoxItem\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <Border x:Name=\"bd\" Background=\"Transparent\" Padding=\"8,5,8,5\" CornerRadius=\"4\" Margin=\"2,1,2,1\">" +
             "    <ContentPresenter VerticalAlignment=\"Center\"/>" +
             "  </Border>" +
@@ -425,7 +432,7 @@ namespace VibeLor.VS2022
 
         // Expander có mũi tên lấy theo Foreground theme VS (tránh mũi tên xám tối tàng hình ở Dark theme).
         private static readonly ControlTemplate ExpanderTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"Expander\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">" +
+            "<ControlTemplate TargetType=\"Expander\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
             "  <StackPanel>" +
             "    <ToggleButton x:Name=\"hdr\" Cursor=\"Hand\" Focusable=\"True\"" +
             "                  IsChecked=\"{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}\">" +

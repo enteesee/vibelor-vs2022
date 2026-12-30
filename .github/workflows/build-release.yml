@@ -119,7 +119,19 @@ jobs:
           # release mới nhất kẹt ở 1.2.6 (bản lỗi GUID menu, cài không thấy tool).
           $pv = [regex]::Match($package, 'InstalledProductRegistration\([^\r\n]*"([0-9]+\.[0-9]+\.[0-9]+)"\)').Groups[1].Value
           if (-not $mv -or $mv -ne $pv) { throw "Version lệch: manifest=$mv Package.cs=$pv" }
-          Write-Host "Menu/tool window + phím tắt + version guard OK ($mv)"
+          # Template XamlReader.Parse dùng x:Name bắt buộc khai báo xmlns:x ở thẻ gốc.
+          # Thiếu là Theme static initializer ném XamlParseException "'x' is an
+          # undeclared prefix" — mọi lệnh mở VibeLor chết "target of an invocation"
+          # (dính thật VS2022 17.9.5, log 30/12/2026, bản 1.2.12).
+          # Đếm lời gọi có dấu ngoặc 'Parse(' — comment trong Theme.cs cũng nhắc
+          # chữ XamlReader.Parse, đếm trần sẽ tự giết CI như vụ GUID guard 1.2.7-1.2.11.
+          $theme = Get-Content src/VibeLor.VS2022/Theme.cs -Raw
+          $parseCount = ([regex]::Matches($theme, 'XamlReader\.Parse\(')).Count
+          $nsCount = ([regex]::Matches($theme, 'xmlns:x=\\"http://schemas\.microsoft\.com/winfx/2006/xaml\\"')).Count
+          if ($parseCount -eq 0 -or $nsCount -lt $parseCount) {
+            throw "Theme.cs: $parseCount template XamlReader.Parse nhưng chỉ $nsCount khai báo xmlns:x — thiếu xmlns:x là mở VibeLor exception ngay"
+          }
+          Write-Host "Menu/tool window + phím tắt + version + xmlns:x guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
       # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.

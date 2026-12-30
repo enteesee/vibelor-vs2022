@@ -503,6 +503,12 @@ namespace VibeLor.Core
             var sb = new StringBuilder();
             sb.AppendLine("Bạn là trợ lý lập trình trong Visual Studio 2022. Trả lời tiếng Việt ngắn gọn, đúng việc.");
             sb.AppendLine(mode);
+            if (s.Mode != AgentMode.Chat)
+                sb.AppendLine("CHỌN PHƯƠNG ÁN: khi có từ 2 hướng sửa/làm hợp lý trở lên, yêu cầu mơ hồ, " +
+                    "hoặc các phương án có đánh đổi/rủi ro khác nhau (vd sửa tối thiểu vs refactor, đổi API vs giữ tương thích), " +
+                    "gọi tool ask_user_options với 2-4 phương án cụ thể để người dùng chọn — phương án khuyến nghị đặt đầu tiên, " +
+                    "ghi '(khuyến nghị)' trong label, description nêu hệ quả/đánh đổi. Người dùng chọn xong mới thực thi đúng " +
+                    "phương án đó. Việc hiển nhiên chỉ có một cách đúng thì làm luôn, không hỏi cho có.");
 
             if (host != null)
             {

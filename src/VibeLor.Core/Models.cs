@@ -132,6 +132,20 @@ namespace VibeLor.Core
         bool Approve(string toolName, string description, FileChange change);
     }
 
+    /// Một phương án AI gợi ý để người dùng chọn (kiểu ask_followup_question của Cline).
+    public class ChoiceOption
+    {
+        public string Label;
+        public string Description; // hệ quả/đánh đổi của phương án, có thể trống
+    }
+
+    public interface IChoiceHandler
+    {
+        // Hiện list phương án cho người dùng chọn, chặn tới khi chọn/hủy.
+        // Trả phương án đã chọn, hoặc null nếu người dùng hủy/bỏ qua.
+        ChoiceOption Choose(string question, List<ChoiceOption> options);
+    }
+
     public interface IHostServices
     {
         string WorkspaceRoot { get; }

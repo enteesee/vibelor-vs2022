@@ -198,7 +198,7 @@ class Program
             Check("session", storage.LoadSession(id).Count == 2 && storage.ListSessions().Count == 1);
 
             // Tool definitions valid
-            Check("tool-defs", ToolExecutor.ToolDefinitions().Count == 14);
+            Check("tool-defs", ToolExecutor.ToolDefinitions().Count == 15); // 14 tool cũ + ask_user_options (1.2.13)
 
             // ---- Candidate Base URL ----
             var cand = ApiClient.CandidateBaseUrls("https://gw.corp.local");
@@ -416,6 +416,51 @@ class Program
             var latestSel = SkillLibrary.SelectWithMetadata("cập nhật latest version", null);
             Check("skill-latest-not-test", latestSel.Specialist == null ||
                 !latestSel.Specialist.Id.Contains("test"), latestSel.Specialist != null ? latestSel.Specialist.Id : "none");
+            // ---- 1.2.13: ask_user_options — AI gợi ý list phương án, user chọn rồi thực thi ----
+            var fakeChoice = new FakeChoice { Index = 1 };
+            var choiceTools = new ToolExecutor(new AiSettings(), host, null, fakeChoice);
+            var picked = choiceTools.Execute(new ToolCall { Id = "c1", Name = "ask_user_options",
+                ArgumentsJson = "{\"question\":\"Sửa lỗi này theo hướng nào?\",\"options\":[{\"label\":\"Sửa tối thiểu (khuyến nghị)\",\"description\":\"Ít rủi ro\"},{\"label\":\"Refactor toàn bộ\",\"description\":\"Sạch nhưng lâu\"}]}" });
+            Check("choice-picked", !picked.IsError && picked.Output.Contains("Refactor toàn bộ") &&
+                picked.Output.Contains("Thực thi"), picked.Output);
+            Check("choice-handler-got-options", fakeChoice.LastOptions != null &&
+                fakeChoice.LastOptions.Count == 2 && fakeChoice.LastQuestion.Contains("hướng nào"));
+            // Model yếu gửi options dạng chuỗi vẫn chạy
+            fakeChoice.Index = 0;
+            var pickedStr = choiceTools.Execute(new ToolCall { Id = "c2", Name = "ask_user_options",
+                ArgumentsJson = "{\"question\":\"Chọn?\",\"options\":[\"Cách A\",\"Cách B\",\"Cách A\"]}" });
+            Check("choice-string-options-dedupe", !pickedStr.IsError && pickedStr.Output.Contains("Cách A") &&
+                fakeChoice.LastOptions.Count == 2, pickedStr.Output);
+            // Hủy chọn: agent phải dừng, không tự thực thi
+            fakeChoice.Index = -1;
+            var cancelled = choiceTools.Execute(new ToolCall { Id = "c3", Name = "ask_user_options",
+                ArgumentsJson = "{\"question\":\"Chọn?\",\"options\":[\"A\",\"B\"]}" });
+            Check("choice-cancelled-stops", !cancelled.IsError && cancelled.Output.Contains("DỪNG LẠI"), cancelled.Output);
+            // Ít hơn 2 phương án: lỗi rõ để model gọi lại đúng
+            var tooFew = choiceTools.Execute(new ToolCall { Id = "c4", Name = "ask_user_options",
+                ArgumentsJson = "{\"question\":\"Chọn?\",\"options\":[\"Chỉ một\"]}" });
+            Check("choice-too-few-error", tooFew.IsError && tooFew.Output.Contains("ít nhất 2"), tooFew.Output);
+            // Không kênh hỏi: không kẹt vòng lặp, model tự chọn + nêu giả định
+            var noChoiceResult = new ToolExecutor(new AiSettings(), host, null).Execute(
+                new ToolCall { Id = "c5", Name = "ask_user_options",
+                    ArgumentsJson = "{\"question\":\"Chọn?\",\"options\":[\"A\",\"B\"]}" });
+            Check("choice-no-handler-graceful", !noChoiceResult.IsError &&
+                noChoiceResult.Output.Contains("Không có kênh hỏi"), noChoiceResult.Output);
+            // Plan được hỏi chốt hướng; Chat không chạy tool nào kể cả hỏi phương án
+            fakeChoice.Index = 0;
+            var planChoice = new ToolExecutor(new AiSettings { Mode = AgentMode.Plan }, host, null, fakeChoice)
+                .Execute(new ToolCall { Id = "c6", Name = "ask_user_options",
+                    ArgumentsJson = "{\"question\":\"Chốt hướng?\",\"options\":[\"A\",\"B\"]}" });
+            Check("choice-plan-allowed", !planChoice.IsError && planChoice.Output.Contains("đã chọn"), planChoice.Output);
+            var chatChoice = new ToolExecutor(new AiSettings { Mode = AgentMode.Chat }, host, null, fakeChoice)
+                .Execute(new ToolCall { Id = "c7", Name = "ask_user_options",
+                    ArgumentsJson = "{\"question\":\"Chốt?\",\"options\":[\"A\",\"B\"]}" });
+            Check("choice-chat-blocked", chatChoice.IsError, chatChoice.Output);
+            // Tool có mặt trong danh sách quảng bá cho model
+            bool advertised = false;
+            foreach (var t in ToolExecutor.ToolDefinitions())
+                if ((string)t["function"]["name"] == "ask_user_options") advertised = true;
+            Check("choice-tool-advertised", advertised);
         }
         finally
         {
@@ -428,6 +473,19 @@ class Program
     class RejectAll : IApprovalHandler
     {
         public bool Approve(string toolName, string description, FileChange change) { return false; }
+    }
+
+    /// <summary>Fake chọn phương án: chọn theo chỉ số, hoặc hủy khi Index = -1.</summary>
+    class FakeChoice : IChoiceHandler
+    {
+        public int Index;
+        public string LastQuestion;
+        public List<ChoiceOption> LastOptions;
+        public ChoiceOption Choose(string question, List<ChoiceOption> options)
+        {
+            LastQuestion = question; LastOptions = options;
+            return Index < 0 ? null : options[Index];
+        }
     }
 
     /// <summary>Mock HTTP cho ApiClient: ghi lại URL đã gọi, trả response theo kịch bản.</summary>

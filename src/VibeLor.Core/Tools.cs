@@ -16,15 +16,17 @@ namespace VibeLor.Core
         private readonly AiSettings _s;
         private readonly IHostServices _host;
         private readonly IApprovalHandler _approval;
+        private readonly IChoiceHandler _choice;
         public readonly List<FileChange> Changes = new List<FileChange>();
         public readonly CheckpointManager Checkpoints;
         private static readonly string[] SkipDirs = { ".git", ".vs", "bin", "obj", "node_modules", "packages", ".idea", "__pycache__", ".vibelor" };
         private const int MaxReadChars = 60000;
         private const int MaxOutputChars = 30000;
 
-        public ToolExecutor(AiSettings settings, IHostServices host, IApprovalHandler approval)
+        public ToolExecutor(AiSettings settings, IHostServices host, IApprovalHandler approval,
+            IChoiceHandler choice = null)
         {
-            _s = settings; _host = host; _approval = approval;
+            _s = settings; _host = host; _approval = approval; _choice = choice;
             Checkpoints = new CheckpointManager(() => Root, ResolvePath);
         }
 
@@ -77,8 +79,11 @@ namespace VibeLor.Core
         /// dừng được cả terminal/build đang chạy, không chỉ stream.
         public CancellationToken Cancellation { get; set; }
 
+        // Plan vẫn được hỏi chọn phương án: đó chính là lúc cần user chốt hướng
+        // trước khi sang Agent thực thi (kiểu Cline plan mode).
         private static readonly string[] PlanTools =
-            { "read_file", "list_files", "search_text", "git_status", "git_diff", "get_diagnostics" };
+            { "read_file", "list_files", "search_text", "git_status", "git_diff", "get_diagnostics",
+              "ask_user_options" };
 
         public ToolResult Execute(ToolCall call)
         {
@@ -119,6 +124,7 @@ namespace VibeLor.Core
                     case "get_diagnostics":
                         result.Output = _host != null ? (_host.GetDiagnostics() ?? "(không có diagnostics)") : "(host không hỗ trợ)";
                         break;
+                    case "ask_user_options": result.Output = AskUserOptions(args); break;
                     case "open_file":
                         string p = ResolvePath((string)args["path"]);
                         if (_host != null) _host.OpenFile(p, (int?)args["line"] ?? 1);
@@ -135,6 +141,62 @@ namespace VibeLor.Core
             if (result.Output != null && result.Output.Length > MaxOutputChars)
                 result.Output = result.Output.Substring(0, MaxOutputChars) + "\n…(đã cắt bớt output)";
             return result;
+        }
+
+        /// AI gợi ý list phương án, người dùng chọn một, agent thực thi theo lựa chọn
+        /// đó (kiểu ask_followup_question của Cline). Chặn đồng bộ như hộp duyệt:
+        /// vòng tool chờ user chọn xong mới đi tiếp, kết quả lựa chọn trả về model.
+        private string AskUserOptions(JObject args)
+        {
+            string question = ((string)args["question"] ?? "").Trim();
+            if (question.Length == 0) throw new Exception("Thiếu question cho ask_user_options.");
+            var options = ParseChoiceOptions(args["options"] as JArray);
+            if (options.Count < 2)
+                throw new Exception("ask_user_options cần ít nhất 2 phương án khác nhau trong options " +
+                    "(mỗi phương án {label, description}); nhận được " + options.Count + ".");
+            if (_choice == null)
+                return "Không có kênh hỏi người dùng trong phiên này. Tự chọn phương án tốt nhất " +
+                    "trong các phương án đã nêu, nêu rõ giả định đó trong câu trả lời rồi làm tiếp, " +
+                    "không hỏi lại bằng tool này.";
+            var chosen = _choice.Choose(Truncate(question, 1000), options);
+            Cancellation.ThrowIfCancellationRequested();
+            if (chosen == null)
+                return "Người dùng đã hủy/bỏ qua lựa chọn. DỪNG LẠI: không tự thực thi phương án nào, " +
+                    "không sửa file/chạy lệnh theo hướng chưa được chọn. Báo ngắn gọn là đang chờ " +
+                    "người dùng chốt hướng rồi kết thúc lượt.";
+            return "Người dùng đã chọn phương án: \"" + chosen.Label + "\"" +
+                (string.IsNullOrEmpty(chosen.Description) ? "" : " (" + chosen.Description + ")") +
+                ". Thực thi ĐÚNG phương án này ngay bằng các tool tiếp theo, không làm phương án còn lại, " +
+                "không hỏi lại trừ khi phát sinh lựa chọn mới thật sự cần chốt.";
+        }
+
+        /// Chuẩn hóa options model gửi: nhận cả chuỗi lẫn {label, description}
+        /// (model yếu hay gửi chuỗi), trim, bỏ trùng, tối đa 6 phương án.
+        public static List<ChoiceOption> ParseChoiceOptions(JArray raw)
+        {
+            var list = new List<ChoiceOption>();
+            if (raw == null) return list;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in raw)
+            {
+                if (list.Count >= 6) break;
+                string label = null, desc = null;
+                if (item.Type == JTokenType.String) label = (string)item;
+                else if (item.Type == JTokenType.Object)
+                {
+                    label = (string)item["label"] ?? (string)item["title"] ?? (string)item["text"];
+                    desc = (string)item["description"] ?? (string)item["detail"];
+                }
+                label = (label ?? "").Trim();
+                desc = (desc ?? "").Trim();
+                if (label.Length == 0 || !seen.Add(label)) continue;
+                list.Add(new ChoiceOption
+                {
+                    Label = Truncate(label, 200),
+                    Description = desc.Length == 0 ? null : Truncate(desc, 400)
+                });
+            }
+            return list;
         }
 
         private string ReadFile(JObject args)
@@ -570,6 +632,28 @@ namespace VibeLor.Core
                 tool("git_status", "git status --short --branch", new JObject(), new string[0]),
                 tool("git_diff", "git diff hiện tại", new JObject(), new string[0]),
                 tool("get_diagnostics", "Lấy lỗi/cảnh báo Error List của Visual Studio", new JObject(), new string[0]),
+                tool("ask_user_options",
+                    "Hỏi người dùng chọn MỘT phương án trong list gợi ý (kiểu Cline). Dùng khi có từ 2 hướng sửa/làm hợp lý trở lên, yêu cầu mơ hồ, hoặc phương án có đánh đổi/rủi ro khác nhau cần người dùng chốt. Đặt phương án khuyến nghị đầu tiên, ghi '(khuyến nghị)' trong label, description nêu hệ quả/đánh đổi ngắn. Người dùng chọn xong hệ thống trả lựa chọn — thực thi đúng phương án đó. Không dùng cho việc hiển nhiên/chỉ có một cách đúng.",
+                    new JObject
+                    {
+                        ["question"] = str("Câu hỏi ngắn cần người dùng chốt"),
+                        ["options"] = new JObject
+                        {
+                            ["type"] = "array",
+                            ["description"] = "2-4 phương án (tối đa 6)",
+                            ["items"] = new JObject
+                            {
+                                ["type"] = "object",
+                                ["properties"] = new JObject
+                                {
+                                    ["label"] = str("Tên phương án ngắn, rõ sẽ làm gì"),
+                                    ["description"] = str("Hệ quả/đánh đổi của phương án")
+                                },
+                                ["required"] = new JArray("label")
+                            }
+                        }
+                    },
+                    new[] { "question", "options" }),
                 tool("open_file", "Mở file trong editor tại dòng",
                     new JObject { ["path"] = str("Đường dẫn"), ["line"] = num("Dòng") }, new[] { "path" })
             };
