@@ -18,7 +18,16 @@ namespace VibeLor.Core
         private readonly ApiClient _api;
         public readonly ToolExecutor Tools;
         public readonly List<ChatMessage> History = new List<ChatMessage>();
+        /// <summary>Tổng token cộng dồn cả phiên (mọi bước/lượt gọi) — chỉ để
+        /// biết đã đốt bao nhiêu token, KHÔNG dùng tính % context.</summary>
         public UsageInfo TotalUsage = new UsageInfo();
+        /// <summary>Usage của lượt gọi API gần nhất — đây mới là mức chiếm
+        /// context window hiện tại để hiện % context trên UI.</summary>
+        public UsageInfo LastUsage = new UsageInfo();
+        // Snapshot usage của request đang chạy đã tính vào TotalUsage: gateway
+        // gửi usage nhiều chunk trong cùng một stream (số tích lũy của request
+        // đó) thì chỉ tính phần chênh, không cộng trùng từng chunk.
+        private UsageInfo _currentRequestUsage;
 
         public Agent(AiSettings settings, IHostServices host, IApprovalHandler approval,
             IChoiceHandler choice = null)
@@ -28,7 +37,39 @@ namespace VibeLor.Core
             Tools = new ToolExecutor(settings, host, approval, choice);
         }
 
-        public void Reset() { History.Clear(); TotalUsage = new UsageInfo(); }
+        public void Reset()
+        {
+            History.Clear();
+            TotalUsage = new UsageInfo();
+            LastUsage = new UsageInfo();
+            _currentRequestUsage = null;
+        }
+
+        /// <summary>Bắt đầu một lượt gọi API mới: usage chunk đầu tiên của lượt
+        /// này cộng thẳng vào tổng phiên, các chunk usage sau trong cùng lượt
+        /// (gateway gửi snapshot tích lũy) chỉ cộng phần chênh.</summary>
+        public void BeginUsageRequest() { _currentRequestUsage = null; }
+
+        /// <summary>Ghi usage một chunk: cập nhật LastUsage (lượt gần nhất, để
+        /// tính % context) và cộng vào TotalUsage (tổng phiên) đúng một lần
+        /// cho mỗi request dù gateway gửi usage lặp nhiều chunk.</summary>
+        public void RecordUsage(UsageInfo usage)
+        {
+            if (usage == null) return;
+            var snapshot = usage.Clone();
+            snapshot.PromptTokens = Math.Max(0, snapshot.PromptTokens);
+            snapshot.CompletionTokens = Math.Max(0, snapshot.CompletionTokens);
+            snapshot.TotalTokens = snapshot.EffectiveTotalTokens;
+            var prev = _currentRequestUsage;
+            TotalUsage.PromptTokens = Math.Max(0, TotalUsage.PromptTokens +
+                snapshot.PromptTokens - (prev != null ? prev.PromptTokens : 0));
+            TotalUsage.CompletionTokens = Math.Max(0, TotalUsage.CompletionTokens +
+                snapshot.CompletionTokens - (prev != null ? prev.CompletionTokens : 0));
+            TotalUsage.TotalTokens = Math.Max(0, TotalUsage.TotalTokens +
+                snapshot.TotalTokens - (prev != null ? prev.TotalTokens : 0));
+            _currentRequestUsage = snapshot;
+            LastUsage = snapshot.Clone();
+        }
 
         public async Task RunAsync(string userTask, Action<AgentEvent> onEvent, CancellationToken ct)
         {
@@ -71,6 +112,7 @@ namespace VibeLor.Core
                 var text = new StringBuilder();
                 List<ToolCall> calls = null;
                 string finish = null;
+                BeginUsageRequest();
                 await _api.StreamChatAsync(History, _s.NativeToolCalling ? toolDefs : null,
                     _s.MaxOutputTokens, chunk =>
                     {
@@ -90,14 +132,15 @@ namespace VibeLor.Core
                         if (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0) calls = chunk.ToolCalls;
                         if (chunk.Usage != null)
                         {
-                            TotalUsage.PromptTokens += chunk.Usage.PromptTokens;
-                            TotalUsage.CompletionTokens += chunk.Usage.CompletionTokens;
-                            TotalUsage.TotalTokens += chunk.Usage.TotalTokens;
+                            RecordUsage(chunk.Usage);
                             onEvent(new AgentEvent { Kind = "usage", Usage = chunk.Usage });
-                            if (_s.ContextWindow > 0 && chunk.Usage.PromptTokens > _s.ContextWindow * 0.85)
+                            // Cảnh báo theo lượt gọi gần nhất (mức chiếm context
+                            // thật), không theo tổng cộng dồn cả phiên.
+                            if (_s.ContextWindow > 0 && LastUsage.ContextPercent(_s.ContextWindow) > 85)
                                 onEvent(new AgentEvent { Kind = "system", Text =
-                                    "Ngữ cảnh đã dùng " + chunk.Usage.PromptTokens + "/" + _s.ContextWindow +
-                                    " token (>85%). Lịch sử cũ sẽ tự nén/cắt; nếu model bắt đầu quên, bấm Chat mới." });
+                                    "Ngữ cảnh lượt gần nhất đã dùng " + LastUsage.EffectiveTotalTokens + "/" + _s.ContextWindow +
+                                    " token (~" + LastUsage.ContextPercent(_s.ContextWindow).ToString("0") +
+                                    "% context). Lịch sử cũ sẽ tự nén/cắt; nếu model bắt đầu quên, bấm Chat mới." });
                         }
                         if (chunk.FinishReason != null) finish = chunk.FinishReason;
                     }, ct).ConfigureAwait(false);

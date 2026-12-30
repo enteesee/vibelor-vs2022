@@ -90,12 +90,14 @@ namespace VibeLor.VS2022
             if (ReferenceEquals(_storage, storage) && ReferenceEquals(_settings, settings) && ReferenceEquals(_host, host)) return;
             var history = _agent != null ? new System.Collections.Generic.List<ChatMessage>(_agent.History) : null;
             var usage = _agent != null ? _agent.TotalUsage : null;
+            var lastUsage = _agent != null ? _agent.LastUsage : null;
             _storage = storage;
             _settings = settings;
             _host = host;
             _agent = NewAgent();
             if (history != null) _agent.History.AddRange(history);
             if (usage != null) _agent.TotalUsage = usage;
+            if (lastUsage != null) _agent.LastUsage = lastUsage;
             _suppressToolbarSync = true;
             try
             {
@@ -230,7 +232,7 @@ namespace VibeLor.VS2022
             _tokenLabel.Margin = new Thickness(10, 0, 0, 0);
             _tokenLabel.TextWrapping = TextWrapping.NoWrap;
             _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-            _tokenLabel.MaxWidth = 220;
+            _tokenLabel.MaxWidth = 260;
             Grid.SetColumn(_tokenLabel, 3);
             statusBar.Children.Add(_tokenLabel);
             DockPanel.SetDock(statusBar, Dock.Bottom);
@@ -1117,9 +1119,11 @@ namespace VibeLor.VS2022
         {
             var history = new System.Collections.Generic.List<ChatMessage>(_agent.History);
             var usage = _agent.TotalUsage;
+            var lastUsage = _agent.LastUsage;
             _agent = NewAgent();
             _agent.History.AddRange(history);
             _agent.TotalUsage = usage;
+            _agent.LastUsage = lastUsage;
         }
 
         private void SyncApprovalCombo()
@@ -2332,18 +2336,34 @@ namespace VibeLor.VS2022
 
         private void UpdateTokenLabel()
         {
-            var u = _agent.TotalUsage;
-            if (u.TotalTokens <= 0) { _tokenLabel.Text = ""; _tokenLabel.ToolTip = null; return; }
-            string text = "Token " + u.TotalTokens.ToString("N0");
-            if (_settings.ContextWindow > 0)
-            {
-                double pct = 100.0 * u.TotalTokens / _settings.ContextWindow;
-                text += " · ~" + pct.ToString("0") + "% context";
-            }
+            var total = _agent.TotalUsage;
+            var last = _agent.LastUsage;
+            if (total.EffectiveTotalTokens <= 0 && last.EffectiveTotalTokens <= 0)
+            { _tokenLabel.Text = ""; _tokenLabel.ToolTip = null; return; }
+            // % context tính từ lượt gọi GẦN NHẤT, tuyệt đối không lấy tổng
+            // cộng dồn cả phiên chia context window — agent chạy nhiều bước,
+            // mỗi bước gửi lại lịch sử nên tổng phiên vượt context nhiều lần
+            // là bình thường (bản cũ hiện 306% context, user báo 30/12/2026).
+            string text = "Token phiên " + total.EffectiveTotalTokens.ToString("N0");
+            double pct = _agent.LastUsage.ContextPercent(_settings.ContextWindow);
+            if (_settings.ContextWindow > 0 && last.EffectiveTotalTokens > 0)
+                text += " · context ~" + pct.ToString("0") + "%";
             _tokenLabel.Text = text;
-            _tokenLabel.ToolTip = "Vào " + u.PromptTokens.ToString("N0") +
-                " · ra " + u.CompletionTokens.ToString("N0") +
-                " · context window " + _settings.ContextWindow.ToString("N0") + " token";
+            _tokenLabel.ToolTip =
+                "Tổng phiên (cộng dồn mọi bước): vào " + total.PromptTokens.ToString("N0") +
+                " · ra " + total.CompletionTokens.ToString("N0") +
+                " · tổng " + total.EffectiveTotalTokens.ToString("N0") + " token.\n" +
+                "Lượt gọi gần nhất: vào " + last.PromptTokens.ToString("N0") +
+                " · ra " + last.CompletionTokens.ToString("N0") +
+                " · tổng " + last.EffectiveTotalTokens.ToString("N0") +
+                " / context window " + _settings.ContextWindow.ToString("N0") +
+                " token = ~" + pct.ToString("0") + "% context.\n" +
+                "% context chỉ tính theo lượt gần nhất; tổng phiên cộng dồn vượt " +
+                "100% context là bình thường." +
+                (pct > 100
+                    ? "\nLượt gần nhất vượt 100%: Context window trong Cài đặt đang " +
+                      "nhỏ hơn context thật của model — tăng lên cho khớp model."
+                    : "");
         }
 
         private void ScrollToEndIfPinned()

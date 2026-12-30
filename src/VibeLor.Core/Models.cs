@@ -301,11 +301,48 @@ namespace VibeLor.Core
         public string Diff;
     }
 
+    /// <summary>Usage của MỘT lượt gọi API (hoặc tổng cộng dồn nhiều lượt khi
+    /// nằm trong Agent.TotalUsage). Phân biệt rõ hai khái niệm này: % context
+    /// chỉ được tính từ usage của lượt gọi gần nhất — lấy tổng cộng dồn cả
+    /// phiên chia cho context window là ra 306% context (lỗi user báo
+    /// 30/12/2026: agent chạy nhiều bước, mỗi bước gửi lại lịch sử nên tổng
+    /// token phiên vượt context window nhiều lần là bình thường).</summary>
     public class UsageInfo
     {
         public int PromptTokens;
         public int CompletionTokens;
         public int TotalTokens;
+
+        /// <summary>Tổng token hiệu dụng: gateway thiếu total_tokens (0) thì
+        /// cộng vào+ra; total nhỏ hơn vào+ra (số liệu lệch) thì lấy vào+ra.</summary>
+        public int EffectiveTotalTokens
+        {
+            get
+            {
+                int sum = Math.Max(0, PromptTokens) + Math.Max(0, CompletionTokens);
+                return Math.Max(Math.Max(0, TotalTokens), sum);
+            }
+        }
+
+        /// <summary>% context window mà usage này chiếm. Chỉ có nghĩa khi
+        /// usage là của một lượt gọi duy nhất (lượt gần nhất), không phải
+        /// tổng cộng dồn phiên. Không kẹp trần 100%: vượt 100% nghĩa là
+        /// Context window trong Cài đặt đang nhỏ hơn context thật của model.</summary>
+        public double ContextPercent(int contextWindow)
+        {
+            if (contextWindow <= 0) return 0;
+            return 100.0 * EffectiveTotalTokens / contextWindow;
+        }
+
+        public UsageInfo Clone()
+        {
+            return new UsageInfo
+            {
+                PromptTokens = PromptTokens,
+                CompletionTokens = CompletionTokens,
+                TotalTokens = TotalTokens
+            };
+        }
     }
 
     public class AgentEvent

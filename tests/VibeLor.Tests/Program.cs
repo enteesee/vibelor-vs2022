@@ -674,6 +674,41 @@ class Program
             string longPreview = PromptQueue.FirstLinePreview(new string('a', 200), 90, out extra);
             Check("queue-preview-truncated", longPreview.Length == 90 && longPreview.EndsWith("…") && extra == 0);
 
+            // ---- % context: theo lượt gọi gần nhất, KHÔNG theo tổng phiên ----
+            // Tái hiện lỗi 306% context (user báo 30/12/2026): agent chạy 10
+            // bước, mỗi bước prompt 76.500 token trên context 250.000 — tổng
+            // phiên 765.000 = 306% context, nhưng mức chiếm context thật của
+            // lượt gần nhất chỉ ~31%.
+            var usageAgent = new Agent(new AiSettings(), new FakeHost { WorkspaceRoot = root }, null);
+            for (int i = 0; i < 10; i++)
+            {
+                usageAgent.BeginUsageRequest();
+                usageAgent.RecordUsage(new UsageInfo { PromptTokens = 76000, CompletionTokens = 500, TotalTokens = 76500 });
+            }
+            Check("usage-total-accumulates-session", usageAgent.TotalUsage.EffectiveTotalTokens == 765000,
+                "total=" + usageAgent.TotalUsage.EffectiveTotalTokens);
+            Check("usage-context-percent-last-request-only",
+                Math.Abs(usageAgent.LastUsage.ContextPercent(250000) - 30.6) < 0.01 &&
+                usageAgent.LastUsage.ContextPercent(250000) < 100,
+                "pct=" + usageAgent.LastUsage.ContextPercent(250000));
+            // Gateway gửi usage lặp nhiều chunk trong cùng một stream (snapshot
+            // tích lũy của request): chỉ tính một lần theo snapshot cuối.
+            usageAgent.BeginUsageRequest();
+            usageAgent.RecordUsage(new UsageInfo { PromptTokens = 80000, CompletionTokens = 100, TotalTokens = 80100 });
+            usageAgent.RecordUsage(new UsageInfo { PromptTokens = 80000, CompletionTokens = 900, TotalTokens = 80900 });
+            usageAgent.RecordUsage(new UsageInfo { PromptTokens = 80000, CompletionTokens = 900, TotalTokens = 80900 });
+            Check("usage-repeated-chunks-not-double-counted",
+                usageAgent.TotalUsage.EffectiveTotalTokens == 765000 + 80900 &&
+                usageAgent.LastUsage.EffectiveTotalTokens == 80900,
+                "total=" + usageAgent.TotalUsage.EffectiveTotalTokens);
+            // Gateway thiếu total_tokens: tự cộng vào+ra.
+            var noTotal = new UsageInfo { PromptTokens = 1000, CompletionTokens = 250, TotalTokens = 0 };
+            Check("usage-effective-total-fallback", noTotal.EffectiveTotalTokens == 1250 &&
+                Math.Abs(noTotal.ContextPercent(10000) - 12.5) < 0.01);
+            usageAgent.Reset();
+            Check("usage-reset-clears-total-and-last", usageAgent.TotalUsage.EffectiveTotalTokens == 0 &&
+                usageAgent.LastUsage.EffectiveTotalTokens == 0);
+
             // ---- Full git qua duyệt: repo tạm + remote bare thật ----
             string gitRoot = Path.Combine(Path.GetTempPath(), "vibelor-git-" + Guid.NewGuid().ToString("N"));
             string repoA = Path.Combine(gitRoot, "repoA");
