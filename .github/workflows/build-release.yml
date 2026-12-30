@@ -65,7 +65,14 @@ jobs:
             throw "Thiếu file src/VibeLor.VS2022/VSPackage.resx"
           }
           $vsct = Get-Content src/VibeLor.VS2022/VibeLor.vsct -Raw
+          # GUID guidSHLMainMenu phải đúng nguyên văn vsshlids.h: bản ≤1.2.7 ghi
+          # {d309f791-d603-4a4d-8322-09d137a738ce} (bịa) nên mã menu đúng vẫn bị
+          # shell bỏ qua cả 3 nhóm — cài 1.2.6 không thấy View > Other Windows.
+          if ($vsct -match 'd309f791-d603') {
+            throw "vsct còn GUID guidSHLMainMenu bịa d309f791-d603... — phải là d309f791-903f-11d0-9efc-00a0c911004f (vsshlids.h)"
+          }
           foreach ($need in @(
+            'name="guidSHLMainMenu" value="{d309f791-903f-11d0-9efc-00a0c911004f}"',
             'name="IDM_VS_MENU_TOOLS" value="0x0085"',
             'name="IDM_VS_CTXT_CODEWIN" value="0x040D"',
             'name="IDG_VS_WNDO_OTRWNDWS1" value="0x019F"',
