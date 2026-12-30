@@ -13,7 +13,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.9")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.10")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]

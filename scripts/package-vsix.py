@@ -4,7 +4,7 @@ Trên Windows/VS2022, MSBuild tự đóng VSIX chuẩn, không cần script này
 Lưu ý: bản đóng ngoài Windows không có Menus.ctmenu biên dịch từ VSCT
 (VSCT.exe cần Windows), nên menu Tools/chuột phải có thể không hiện;
 KHÔNG dùng script này để release cho user: thiếu Menus.ctmenu là cài xong không thấy menu/tool.
-Bản release chính thức build bằng GitHub Actions windows-latest."""
+Bản release chính thức build bằng GitHub Actions windows-2022 (VS2022 17.x)."""
 import pathlib
 import re
 import zipfile
