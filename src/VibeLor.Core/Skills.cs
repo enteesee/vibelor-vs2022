@@ -59,7 +59,7 @@ namespace VibeLor.Core
                         "- KHÔNG sửa ngoài phạm vi yêu cầu. KHÔNG xóa file, cài package hay chạy lệnh phá hoại khi chưa yêu cầu rõ.\n" +
                         "- GIT: chỉ thao tác ghi (add/commit/pull/merge/push/branch/stash...) khi người dùng yêu cầu rõ việc git; dùng tool git_* (không chạy git qua run_terminal), mọi thao tác ghi qua hộp duyệt. Pull mặc định ff_only. Conflict thì dừng, báo file conflict + phương án, không tự đoán. Force push/reset --hard/clean/restore bỏ thay đổi chỉ khi được yêu cầu đích danh.\n" +
                         "- KHÔNG báo xong khi build hoặc test còn lỗi. KHÔNG nuốt exception (catch {}), comment bỏ tính năng, hay sửa test cho khớp code sai.\n" +
-                        "- Trả lời tiếng Việt ngắn gọn, giữ nguyên identifier tiếng Anh, không dán cả file dài.\n\n" +
+                        "- Trả lời tiếng Việt ngắn gọn, giữ nguyên identifier tiếng Anh, không dán cả file dài. KHÔNG dùng emoji/icon màu (Visual Studio hiện thành ô vuông), trạng thái viết bằng chữ.\n\n" +
                         "8 BƯỚC BẮT BUỘC (từng lát nhỏ):\n" +
                         "1. Đọc yêu cầu: chốt đầu ra mong muốn, phạm vi được sửa, tiêu chí xong.\n" +
                         "2. Đọc code trước khi sửa: git_status -> list_files/search_text -> read_file theo khoảng dòng (<=200 dòng/lần). Đọc .csproj và caller trước khi đổi chữ ký.\n" +
@@ -123,7 +123,7 @@ namespace VibeLor.Core
                     Id = "ai-vision",
                     Title = "AI Vision công nghiệp + ONNX Runtime",
                     Description = "OpenCV/YOLO/ONNX Runtime, EP GPU, TP/FP/FN",
-                    Keywords = new[] { "vision", "camera", "ảnh", "opencv", "opencvsharp", "yolo", "onnx", "onnxruntime", "ort", "inference", "inferencesession", "execution provider", "cuda", "tensorrt", "directml", "openvino", "detection", "segmentation", "classification", "anomaly", "ocr", "kiểm tra lỗi", "defect", "unet", "u-net", "fov", "calibration", "letterbox", "nms", "int8", "fp16", "quantization", "lượng tử hóa", "tensor", "nhận diện", "phát hiện vật thể" },
+                    Keywords = new[] { "vision", "camera", "xử lý ảnh", "hình ảnh", "opencv", "opencvsharp", "yolo", "onnx", "onnxruntime", "ort", "inference", "inferencesession", "execution provider", "cuda", "tensorrt", "directml", "openvino", "detection", "segmentation", "classification", "anomaly", "ocr", "kiểm tra lỗi", "defect", "unet", "u-net", "fov", "calibration", "letterbox", "nms", "int8", "fp16", "quantization", "lượng tử hóa", "tensor", "nhận diện", "phát hiện vật thể" },
                     Body =
                         "AI VISION + ONNX RUNTIME — SỐ LIỆU THẬT:\n" +
                         "1. Chốt bằng số: lỗi nhỏ nhất (mm), chi phí FN vs FP, latency cho phép (ms), camera/đèn/PC/GPU, ảnh OK/NG thật. Thiếu mục quyết định thì hỏi.\n" +
@@ -482,8 +482,12 @@ namespace VibeLor.Core
             {
                 string kw = NormalizeForMatch(rawKw);
                 if (kw.Length == 0) continue;
+                // Keyword mã lỗi dạng "cs0" phải khớp CS0246/CS0103 thật:
+                // cho phép chữ số nối tiếp, chỉ chặn chữ cái nối tiếp.
+                bool isErrorCodePrefix = System.Text.RegularExpressions.Regex.IsMatch(kw, @"^[a-z]+[0-9]$");
                 bool hit = kw.Length <= 4 && IsAscii(kw)
-                    ? System.Text.RegularExpressions.Regex.IsMatch(lowerTask, @"(?<![a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(kw) + @"(?![a-z0-9])")
+                    ? System.Text.RegularExpressions.Regex.IsMatch(lowerTask, @"(?<![a-z0-9])" + System.Text.RegularExpressions.Regex.Escape(kw) +
+                        (isErrorCodePrefix ? @"(?![a-z])" : @"(?![a-z0-9])"))
                     : lowerTask.Contains(kw);
                 if (hit)
                 {
@@ -548,7 +552,7 @@ namespace VibeLor.Core
                 : "CHẾ ĐỘ AGENT: tự làm A-Z bằng tool cho tới khi xong và build/test đạt, hoặc kẹt thật thì báo rõ.";
 
             var sb = new StringBuilder();
-            sb.AppendLine("Bạn là trợ lý lập trình trong Visual Studio 2022. Trả lời tiếng Việt ngắn gọn, đúng việc.");
+            sb.AppendLine("Bạn là trợ lý lập trình trong Visual Studio 2022. Trả lời tiếng Việt ngắn gọn, đúng việc. Không dùng emoji/icon màu (hiện thành ô vuông trong VS).");
             sb.AppendLine(mode);
             if (s.Mode != AgentMode.Chat)
                 sb.AppendLine("CHỌN PHƯƠNG ÁN: khi có từ 2 hướng sửa/làm hợp lý trở lên, yêu cầu mơ hồ, " +

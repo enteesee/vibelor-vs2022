@@ -26,6 +26,7 @@ namespace VibeLor.VS2022
         private Agent _agent;
         private CancellationTokenSource _cts;
         private AiSettings _pendingSettings; // cài đặt lưu giữa lượt chạy, áp khi lượt kết thúc
+        private bool _settingsDialogOpen; // dialog Cài đặt đang mở: không ghi đè settings.json
         private int _activeRunId;
         private string _sessionId;
         private bool _autoScroll = true;
@@ -215,7 +216,7 @@ namespace VibeLor.VS2022
             // nút Gửi nữa (user chốt queue 30/12/2026): nút Gửi luôn hiện để
             // gửi tiếp vào hàng đợi, Dừng tách riêng tránh bấm nhầm. Chỉ hiện
             // khi đang xử lý.
-            _stopBtn = Theme.GhostButton("■ Dừng");
+            _stopBtn = Theme.GhostButton("Dừng");
             _stopBtn.Foreground = Theme.Danger;
             _stopBtn.FontWeight = FontWeights.SemiBold;
             _stopBtn.FontSize = 11.5;
@@ -274,7 +275,7 @@ namespace VibeLor.VS2022
             _queueHeader.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(_queueHeader, 0);
             queueHead.Children.Add(_queueHeader);
-            _queueResumeBtn = Theme.GhostButton("▶ Tiếp tục");
+            _queueResumeBtn = Theme.GhostButton("Tiếp tục");
             _queueResumeBtn.Foreground = Theme.Accent;
             _queueResumeBtn.FontWeight = FontWeights.SemiBold;
             _queueResumeBtn.FontSize = 11;
@@ -458,7 +459,7 @@ namespace VibeLor.VS2022
             _scroll.ScrollChanged += OnMessagesScrollChanged;
             var messagesHost = new Grid();
             messagesHost.Children.Add(_scroll);
-            _scrollDownBtn = Theme.Button("↓ Xuống cuối");
+            _scrollDownBtn = Theme.Button("Xuống cuối");
             _scrollDownBtn.HorizontalAlignment = HorizontalAlignment.Right;
             _scrollDownBtn.VerticalAlignment = VerticalAlignment.Bottom;
             _scrollDownBtn.Margin = new Thickness(0, 0, 18, 12);
@@ -1093,9 +1094,18 @@ namespace VibeLor.VS2022
                 dlg.Owner = owner;
                 dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
             }
-            bool? saved = dlg.ShowDialog();
+            _settingsDialogOpen = true;
+            bool? saved;
+            try { saved = dlg.ShowDialog(); }
+            finally { _settingsDialogOpen = false; }
             if (saved != true) return;
-            if (running)
+            // Lượt chạy có thể đã kết thúc trong lúc dialog mở (modal vẫn
+            // bơm message): running chụp trước dialog là cũ. Kiểm tra lại
+            // _cts, nếu đã hết chạy thì áp draft ngay, không để pending
+            // treo tới hết lượt sau mới áp / bị SaveSettingsSafe ghi đè.
+            if (running && _cts == null && dlg.SavedDraft != null)
+                _settings.CopyFrom(dlg.SavedDraft);
+            else if (running)
             {
                 _pendingSettings = dlg.SavedDraft;
                 AddSystemCard("Đã lưu cài đặt — áp dụng từ lượt tiếp theo (rule đang bật: " +
@@ -1226,7 +1236,7 @@ namespace VibeLor.VS2022
                     {
                         RefreshQueueTray();
                         AddSystemCard("Hàng đợi tạm dừng (" + _queue.Count +
-                            " tin đang chờ) — bấm ▶ Tiếp tục trên ô nhập để chạy tiếp, hoặc xóa/sửa các mục trước.");
+                            " tin đang chờ) — bấm Tiếp tục trên ô nhập để chạy tiếp, hoặc xóa/sửa các mục trước.");
                     }
                     return;
                 }
@@ -1329,7 +1339,10 @@ namespace VibeLor.VS2022
                 if (runId == _activeRunId)
                 {
                     SaveSession();
-                    SaveSettingsSafe(); // lưu resolved_base_url học được trong lượt
+                    // Có cài đặt chờ áp (lưu giữa lượt) thì bản draft trên đĩa
+                    // mới hơn _settings cũ: ghi đè ở đây là mất cài đặt vừa lưu.
+                    if (_pendingSettings == null && !_settingsDialogOpen)
+                        SaveSettingsSafe(); // lưu resolved_base_url học được trong lượt
                     UpdateTokenLabel();
                     ScrollToEndIfPinned();
                     if (IsKeyboardFocusWithin) _input.Focus();
@@ -1534,7 +1547,7 @@ namespace VibeLor.VS2022
             if (!dangerText) tb.Document.Foreground = Theme.MutedBrush;
             var para = Theme.Para();
             para.Inlines.Add(new Run(label + ": ") { Foreground = color, FontWeight = FontWeights.SemiBold });
-            var body = new Run(text);
+            var body = new Run(DisplayText.Sanitize(text));
             if (dangerText) body.Foreground = Theme.Danger;
             para.Inlines.Add(body);
             tb.Document.Blocks.Add(para);
@@ -2140,7 +2153,7 @@ namespace VibeLor.VS2022
 
         private static Run MakeRun(string text, bool heading, bool bold, bool code)
         {
-            var run = new Run(text);
+            var run = new Run(code ? text : DisplayText.Sanitize(text));
             if (heading) { run.FontWeight = FontWeights.SemiBold; run.FontSize = 13.5; }
             if (bold) run.FontWeight = FontWeights.SemiBold;
             if (code)

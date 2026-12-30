@@ -2,7 +2,7 @@
 id: ai-vision
 title: AI Vision công nghiệp + ONNX Runtime
 description: OpenCV/YOLO/ONNX Runtime, EP GPU, TP/FP/FN
-keywords: vision, camera, ảnh, opencv, opencvsharp, yolo, onnx, onnxruntime, ort, inference, inferencesession, execution provider, cuda, tensorrt, directml, openvino, detection, segmentation, classification, anomaly, ocr, kiểm tra lỗi, defect, unet, u-net, fov, calibration, letterbox, nms, int8, fp16, quantization, lượng tử hóa, tensor, nhận diện, phát hiện vật thể
+keywords: vision, camera, xử lý ảnh, hình ảnh, opencv, opencvsharp, yolo, onnx, onnxruntime, ort, inference, inferencesession, execution provider, cuda, tensorrt, directml, openvino, detection, segmentation, classification, anomaly, ocr, kiểm tra lỗi, defect, unet, u-net, fov, calibration, letterbox, nms, int8, fp16, quantization, lượng tử hóa, tensor, nhận diện, phát hiện vật thể
 ---
 # AI Vision + ONNX Runtime — Số liệu thật
 

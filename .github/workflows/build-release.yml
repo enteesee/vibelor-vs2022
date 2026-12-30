@@ -255,6 +255,10 @@ jobs:
           if ($agent -notmatch 'RecordUsage\(chunk\.Usage\)' -or $agent -notmatch 'BeginUsageRequest\(\)') {
             throw "Agent.cs mat RecordUsage/BeginUsageRequest (tach tong phien va luot gan nhat)"
           }
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            $tag = $env:GITHUB_REF -replace '^refs/tags/v', ''
+            if ($tag -ne $mv) { throw "Tag v$tag lệch version manifest $mv — không release bản ghi sai version" }
+          }
           Write-Host "Menu/tool window + phím tắt + version + xmlns:x + chống lag khởi động guard OK ($mv)"
 
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
@@ -314,6 +318,11 @@ jobs:
             'VibeLor.Core.dll',
             'Newtonsoft.Json.dll',
             'skills/00-core.md',
+            'skills/02-debug.md',
+            'skills/03-csharp-vs2022.md',
+            'skills/04-ai-vision.md',
+            'skills/05-refactor-test-review.md',
+            'skills/06-checkpoint-rules-context.md',
             'skills/07-cognex-visionpro.md',
             'skills/08-wpf-winforms-design.md'
           )) {
@@ -325,6 +334,7 @@ jobs:
           New-Item -ItemType Directory -Force release/pkg | Out-Null
           Copy-Item $vsix.FullName release/pkg/VibeLor.VS2022.vsix
           Copy-Item README.md release/pkg/
+          Copy-Item LICENSE release/pkg/
           Copy-Item -Recurse skills release/pkg/skills
           Compress-Archive -Path release/pkg/* -DestinationPath release/VibeLor.VS2022-x64.zip -Force
           Get-FileHash release/VibeLor.VS2022-x64.zip -Algorithm SHA256 | Format-List

@@ -227,6 +227,45 @@ namespace VibeLor.Core
             return (r.Output.Length == 0 ? "(sạch)" : r.Output) + "\n" + GitStatusSummary();
         }
 
+        /// <summary>Che nội dung diff của file nhạy cảm (.env/key/secret):
+        /// diff nguyên văn gửi lên gateway là rò secret, vòng qua chặn của
+        /// read_file. Giữ header diff --git + dòng thống kê, bỏ thân hunk.</summary>
+        public static string RedactSensitiveDiff(string diff)
+        {
+            if (string.IsNullOrEmpty(diff)) return diff;
+            var sb = new StringBuilder();
+            bool redacting = false;
+            foreach (var rawLine in diff.Replace("\r\n", "\n").Split('\n'))
+            {
+                string line = rawLine;
+                if (line.StartsWith("diff --git "))
+                {
+                    // diff --git a/<path> b/<path>
+                    string rest = line.Substring("diff --git ".Length);
+                    string path = rest;
+                    int sep = rest.IndexOf(" b/");
+                    if (sep >= 0) path = rest.Substring(sep + 3);
+                    else if (rest.StartsWith("a/")) path = rest.Substring(2);
+                    redacting = IsSensitiveFile(path.Trim().Trim('"'));
+                    sb.AppendLine(line);
+                    if (redacting)
+                        sb.AppendLine("(nội dung diff file nhạy cảm đã che — không gửi secret lên gateway)");
+                    continue;
+                }
+                if (redacting)
+                {
+                    // Giữ dòng chỉ mục/stat, bỏ mọi dòng nội dung (+/-/@@/---/+++)
+                    if (line.StartsWith("index ") || line.StartsWith("new file") ||
+                        line.StartsWith("deleted file") || line.StartsWith("similarity") ||
+                        line.StartsWith("rename "))
+                        sb.AppendLine(line);
+                    continue;
+                }
+                sb.AppendLine(line);
+            }
+            return sb.ToString().TrimEnd();
+        }
+
         private string GitDiff(JObject args)
         {
             EnsureRepo();
@@ -240,7 +279,7 @@ namespace VibeLor.Core
             var r1 = RunGitRaw(60, stat.ToArray());
             var r2 = RunGitRaw(60, list.ToArray());
             if (r2.Exit != 0) throw new Exception(GitError("diff", r2));
-            string body = (r1.Output + "\n" + r2.Output).Trim();
+            string body = RedactSensitiveDiff((r1.Output + "\n" + r2.Output).Trim());
             return body.Length == 0 ? "(không có diff)" : Truncate(body, MaxOutputChars);
         }
 
@@ -390,7 +429,7 @@ namespace VibeLor.Core
                 string refName = ValidateStashRef(ArgStr(args, "ref"));
                 var r = RunGitRaw(60, "stash", "show", "-p", refName);
                 if (r.Exit != 0) throw new Exception(GitError("stash show", r));
-                return Truncate(r.Output, MaxOutputChars);
+                return Truncate(RedactSensitiveDiff(r.Output), MaxOutputChars);
             }
             if (action == "push")
             {
@@ -448,6 +487,21 @@ namespace VibeLor.Core
                 throw new Exception("git_add cần paths (danh sách file) hoặc all=true.");
             bool sensitive = false;
             foreach (var p in paths) if (IsSensitiveFile(p)) sensitive = true;
+            if (all)
+            {
+                // add -A stage cả .env/key chưa track: quét status để cảnh
+                // báo + bắt duyệt nguy hiểm, tick auto Git không stage im lặng.
+                var st = RunGitRaw(60, "status", "--porcelain", "--untracked-files=all");
+                if (st.Exit == 0)
+                    foreach (var line in st.Output.Split('\n'))
+                    {
+                        if (line.Length < 4) continue;
+                        string p = line.Substring(3).Trim().Trim('"');
+                        int arrow = p.IndexOf(" -> ");
+                        if (arrow >= 0) p = p.Substring(arrow + 4);
+                        if (IsSensitiveFile(p)) sensitive = true;
+                    }
+            }
             string what = all ? "git add -A (mọi thay đổi, kể cả file mới/xóa)"
                               : "git add " + string.Join(", ", paths.ConvertAll(p => Rel(p)).ToArray());
             RequireGitApproval("git_add",

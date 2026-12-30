@@ -8,6 +8,7 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using Microsoft.VisualStudio.PlatformUI;
+using VibeLor.Core;
 
 namespace VibeLor.VS2022
 {
@@ -119,7 +120,9 @@ namespace VibeLor.VS2022
             return brush;
         }
 
-        public static readonly FontFamily UiFont = new FontFamily("Segoe UI");
+        // Fallback Segoe UI Symbol/Emoji cho ký hiệu còn sót; emoji màu WPF vẫn
+        // không render được nên chữ hiển thị còn qua DisplayText.Sanitize.
+        public static readonly FontFamily UiFont = new FontFamily("Segoe UI, Segoe UI Symbol, Segoe UI Emoji");
         public static readonly FontFamily CodeFont = new FontFamily("Consolas, Cascadia Mono, Courier New");
 
         /// <summary>Gán dynamic background theo đúng kiểu phần tử (Border/Panel không kế thừa Control).</summary>
@@ -155,7 +158,7 @@ namespace VibeLor.VS2022
         {
             var tb = new TextBlock
             {
-                Text = text,
+                Text = DisplayText.Sanitize(text),
                 FontSize = size,
                 FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
                 TextWrapping = TextWrapping.Wrap,

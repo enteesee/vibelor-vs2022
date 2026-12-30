@@ -292,6 +292,10 @@ namespace VibeLor.Core
             foreach (var f in files)
             {
                 if (hits > 200) return;
+                // File nhạy cảm (.env/key/secret) không search: dòng khớp sẽ
+                // gửi nguyên văn lên gateway, vòng qua chặn của read_file.
+                if (IsSensitiveFile(f)) continue;
+                try { if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
                 if (!string.IsNullOrEmpty(pattern) && !WildcardMatch(Path.GetFileName(f), pattern)) continue;
                 var info = new FileInfo(f);
                 if (info.Length > 2 * 1024 * 1024) continue;

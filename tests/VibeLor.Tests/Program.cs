@@ -491,6 +491,35 @@ class Program
             string mentionEnv = new Agent(new AiSettings(), host, null).ExpandMentions("xem @.env");
             Check("mention-env-blocked", !mentionEnv.Contains("khong-duoc-lo"), mentionEnv);
 
+            // ---- 1.2.26: search/@folder/git-diff không rò file nhạy cảm ----
+            var searchEnv = new ToolExecutor(sensSettings, host, null).Execute(
+                new ToolCall { Id = "p4b", Name = "search_text", ArgumentsJson = "{\"query\":\"SECRET\"}" });
+            Check("search-env-blocked", !searchEnv.Output.Contains("khong-duoc-lo"), searchEnv.Output);
+            Directory.CreateDirectory(Path.Combine(root, "cfg"));
+            File.WriteAllText(Path.Combine(root, "cfg", ".env"), "SECRET=khong-duoc-lo-2");
+            File.WriteAllText(Path.Combine(root, "cfg", "ok.txt"), "noi-dung-ok");
+            string mentionFolder = new Agent(new AiSettings(), host, null).ExpandMentions("xem @cfg");
+            Check("mention-folder-env-blocked", mentionFolder.Contains("noi-dung-ok") &&
+                !mentionFolder.Contains("khong-duoc-lo-2"), mentionFolder);
+            string redacted = ToolExecutor.RedactSensitiveDiff(
+                "diff --git a/.env b/.env\nindex 111..222 100644\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-SECRET=cu\n+SECRET=khong-duoc-lo\n" +
+                "diff --git a/A.cs b/A.cs\n@@ -1 +1 @@\n-old\n+new\n");
+            Check("git-diff-env-redacted", !redacted.Contains("khong-duoc-lo") &&
+                redacted.Contains("+new") && redacted.Contains("diff --git a/.env"), redacted);
+
+            // ---- 1.2.26: routing skill "anh" không nạp vision, CS0246 nạp debug ----
+            var selAnh = SkillLibrary.SelectWithMetadata("Anh sửa giúp em hàm này cho gọn", "");
+            Check("skill-anh-not-vision", selAnh.Specialist == null || selAnh.Specialist.Id != "ai-vision",
+                selAnh.Specialist != null ? selAnh.Specialist.Id : "(none)");
+            var selCs = SkillLibrary.SelectWithMetadata("CS0246 khi build", "");
+            Check("skill-cs0246-debug", selCs.Specialist != null && selCs.Specialist.Id == "debug",
+                selCs.Specialist != null ? selCs.Specialist.Id : "(none)");
+
+            // ---- 1.2.26: emoji/icon màu không thành ô vuông ----
+            string disp = DisplayText.Sanitize("Xong ✅ lỗi ❌ cảnh báo ⚠️ chạy ▶ dừng ■ lửa \uD83D\uDD25 tiếng Việt giữ nguyên");
+            Check("display-emoji-sanitized", disp.Contains("[OK]") && disp.Contains("[X]") &&
+                disp.Contains("tiếng Việt giữ nguyên") && !disp.Contains("✅") && !disp.Contains("▶"), disp);
+
             // ---- edit giữ CRLF + BOM ----
             string crlfPath = Path.Combine(root, "crlf.txt");
             File.WriteAllBytes(crlfPath, new byte[] { 0xEF, 0xBB, 0xBF }
@@ -556,7 +585,7 @@ class Program
 
             // ---- skill keyword không dấu / latest không khớp test ----
             Check("skill-keyword-diacritic", SkillLibrary.NormalizeForMatch("Sửa Lỗi") == "sua loi");
-            var latestSel = SkillLibrary.SelectWithMetadata("cập nhật latest version", null);
+            var latestSel = SkillLibrary.SelectWithMetadata("cập nhật latest version", "");
             Check("skill-latest-not-test", latestSel.Specialist == null ||
                 !latestSel.Specialist.Id.Contains("test"), latestSel.Specialist != null ? latestSel.Specialist.Id : "none");
             // ---- 1.2.13: ask_user_options — AI gợi ý list phương án, user chọn rồi thực thi ----

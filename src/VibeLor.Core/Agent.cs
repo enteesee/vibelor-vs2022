@@ -311,6 +311,10 @@ namespace VibeLor.Core
             foreach (var f in fileList)
             {
                 if (budget <= 0 || files >= 20) return;
+                // @folder không được nạp file nhạy cảm (.env/key/secret) hay
+                // symlink trỏ ra ngoài workspace lên gateway.
+                if (ToolExecutor.IsSensitiveFile(f)) continue;
+                try { if ((System.IO.File.GetAttributes(f) & System.IO.FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
                 string ext = System.IO.Path.GetExtension(f).ToLowerInvariant();
                 if (Array.IndexOf(BinaryExts, ext) >= 0) continue;
                 var info = new System.IO.FileInfo(f);
@@ -328,6 +332,7 @@ namespace VibeLor.Core
             foreach (var d in subDirs)
             {
                 if (Array.IndexOf(FolderSkipDirs, System.IO.Path.GetFileName(d)) >= 0) continue;
+                try { if ((System.IO.File.GetAttributes(d) & System.IO.FileAttributes.ReparsePoint) != 0) continue; } catch { continue; }
                 ExpandFolderWalk(d, rel + "/" + System.IO.Path.GetFileName(d), sb, ref budget, ref files, depth + 1);
             }
         }

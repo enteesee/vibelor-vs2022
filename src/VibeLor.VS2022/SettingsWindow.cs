@@ -650,7 +650,7 @@ namespace VibeLor.VS2022
             _model.ToolTip = "Tên model gửi cho gateway. Bấm Chọn để xổ list model, hoặc gõ tay.";
             Grid.SetColumn(_model, 0);
             row.Children.Add(_model);
-            var pickBtn = Theme.Button("Chọn ▾");
+            var pickBtn = Theme.Button("Chọn");
             pickBtn.Margin = new Thickness(6, 0, 0, 0);
             pickBtn.ToolTip = "Xổ danh sách model gateway trả về để bấm chọn";
             pickBtn.Click += (s, e) =>

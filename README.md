@@ -6,7 +6,7 @@ Không cần nâng cấp Visual Studio 2026. Không cần chuyển sang VS Code.
 
 > **VibeLor sinh ra cho trường hợp này:** bạn bị khóa ở Visual Studio 2022, phải dùng gateway/model nội bộ vì riêng tư hoặc chi phí, model có thể yếu (Qwen Flash) và token phải tiết kiệm — nhưng vẫn muốn agent tự đọc project, sửa nhiều file, build/test, tự sửa lỗi, với duyệt diff rõ ràng trước mọi thay đổi.
 
-Phiên bản hiện tại: **1.2.25** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
+Phiên bản hiện tại: **1.2.26** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
 
 ---
 
@@ -100,7 +100,7 @@ Agent gọi tool thật, không chỉ nói miệng — đọc cả project, sử
 | `build_solution` / `run_tests` | Build bằng MSBuild của VS2022, chạy `dotnet test` |
 | `get_diagnostics` / `open_file` | Đọc Error List của VS, mở file tại dòng |
 | `ask_user_options` | AI hiện list phương án kèm đánh đổi, bạn bấm chọn, agent thực thi đúng phương án đó |
-| `git_*` (19 tool) | Full git qua duyệt — xem mục dưới |
+| `git_*` (21 tool) | Full git qua duyệt — xem mục dưới |
 
 - **Duyệt thay đổi từng loại:** preset `Ask` / `AutoEdit` / `FullAuto`, hoặc `Custom` tick auto-approve riêng từng loại — sửa file, tạo file, xóa file, terminal, build/test, git. Loại nào không tick, agent **phải hỏi confirm trước từng thay đổi** loại đó; không có kênh hỏi thì chặn, không tự duyệt ngầm.
 - **Checkpoint** khôi phục toàn bộ file của lượt sửa gần nhất; **Undo** hoàn tác từng file.
@@ -137,7 +137,7 @@ Nút **Git** trên header mở panel bấm trực tiếp, và AI gọi được 
 | **Model/gateway tự chọn** (OpenAI-compatible, nội bộ) | ✅ Chỉ gọi Base URL bạn nhập, chọn model từ list gateway | ⚠️ VS2022: BYOK giới hạn vài provider (OpenAI/Anthropic/Google); gateway tùy ý chưa phải đường chính | ⚠️ Triển khai riêng VPC/on-prem/air-gapped (doanh nghiệp) | ❌ Model của AWS | ⚠️ Quota JetBrains AI, BYOK/local tùy cấu hình | ⚠️ Claude Code/Codex hoặc model local Gemma | ❌ Model local của Microsoft |
 | **Gợi ý code inline** | ⚠️ Có, đơn giản, tốn token, mặc định tắt | ✅ Tốt nhất nhóm này | ✅ Mạnh | ✅ Có | ✅ Có | ✅ Hoàn thành + điều hướng rất nhanh | ✅ Whole-line C#, chạy local |
 | **Duyệt diff / auto-approve từng loại** | ✅ Tick riêng sửa/tạo/xóa/terminal/build/git, nguy hiểm luôn hỏi | ⚠️ Duyệt theo agent mode | ⚠️ Tùy gói | ⚠️ Duyệt diff/lệnh | ⚠️ Theo Junie | ⚠️ Diff-review bắt buộc với AI | — |
-| **Full git qua duyệt** (pull/merge/push…) | ✅ Panel Git + 19 tool `git_*` | ⚠️ Qua agent/terminal | ⚠️ Qua agent/MCP gói cao | ⚠️ Qua agent/lệnh | ✅ Junie quản lý git workflow | ❌ Không phải thế mạnh | ❌ |
+| **Full git qua duyệt** (pull/merge/push…) | ✅ Panel Git + 21 tool `git_*` | ⚠️ Qua agent/terminal | ⚠️ Qua agent/MCP gói cao | ⚠️ Qua agent/lệnh | ✅ Junie quản lý git workflow | ❌ Không phải thế mạnh | ❌ |
 | **Queue tin nhắn, rule bật/tắt, skill chuyên môn** | ✅ Queue sửa/xóa được, rule on/off từng cái, skill AI Vision/ONNX/Cognex/WPF-WinForms | ⚠️ Instructions tùy chỉnh | ⚠️ Coaching guidelines gói cao | ⚠️ Rules `.amazonq/rules` | ⚠️ Tùy cấu hình | ❌ | ❌ |
 | **MCP / mở rộng tool** | ❌ **Chưa có** | ⚠️ Tùy phiên bản | ✅ Gói Agentic | ✅ Có | ⚠️ ACP/agent ngoài đang mở dần | ❌ | ❌ |
 | **Riêng tư** | ✅ Không telemetry, key mã hóa DPAPI trên máy, chỉ gọi Base URL bạn nhập | Dữ liệu qua GitHub/Microsoft theo chính sách Copilot | ✅ Zero retention, air-gapped được | Dữ liệu qua AWS | Dữ liệu qua JetBrains/model đã chọn | ✅ AI local không gửi code lên cloud | ✅ Model local, không gửi code |
@@ -262,7 +262,7 @@ scripts/build.ps1      Build trên Windows/VS2022
 dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
-171 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
+177 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
 
 ---
 
