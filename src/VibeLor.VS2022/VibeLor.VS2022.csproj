@@ -32,8 +32,13 @@
     <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
     <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
     <IncludeDebugSymbolsInLocalVSIXDeployment>false</IncludeDebugSymbolsInLocalVSIXDeployment>
-    <CopyBuildOutputToOutputDirectory>false</CopyBuildOutputToOutputDirectory>
-    <CopyOutputSymbolsToOutputDirectory>false</CopyOutputSymbolsToOutputDirectory>
+    <!-- BẮT BUỘC true khi GeneratePkgDefFile=true: target GeneratePkgDef chạy
+         CreatePkgDef trên $(TargetPath) (bin\Release\VibeLor.VS2022.dll).
+         Để false thì DLL chỉ nằm ở obj\Release, không copy sang bin\Release,
+         CI chết VSSDK1034 "Assembly ...\bin\Release\VibeLor.VS2022.dll not found".
+         (false chỉ đúng cho template VSIX trống GeneratePkgDefFile=false.) -->
+    <CopyBuildOutputToOutputDirectory>true</CopyBuildOutputToOutputDirectory>
+    <CopyOutputSymbolsToOutputDirectory>true</CopyOutputSymbolsToOutputDirectory>
     <StartAction>Program</StartAction>
     <StartProgram Condition="'$(DevEnvDir)' != ''">$(DevEnvDir)devenv.exe</StartProgram>
     <StartArguments>/rootsuffix Exp</StartArguments>
