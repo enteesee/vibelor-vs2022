@@ -29,6 +29,12 @@ namespace VibeLor.VS2022
         public static readonly Brush DiffAddBg = FrozenA(0x2E, 0x2E, 0xA0, 0x43);
         public static readonly Brush DiffDelBg = FrozenA(0x2E, 0xE5, 0x48, 0x4D);
         public static readonly Brush AccentSoftBg = FrozenA(0x26, 0x2B, 0x72, 0xE6);
+        // Nền tint mềm theo trạng thái cho badge/pill (thông báo vàng, lỗi đỏ,
+        // xong xanh) — badge phải cùng họ màu với chấm trạng thái, không để
+        // badge xanh accent lạc tông trên thẻ lỗi/thông báo (rà soát màu 30/12/2026).
+        public static readonly Brush SuccessSoftBg = FrozenA(0x26, 0x2E, 0xA0, 0x43);
+        public static readonly Brush DangerSoftBg = FrozenA(0x26, 0xE5, 0x48, 0x4D);
+        public static readonly Brush WarningSoftBg = FrozenA(0x2E, 0xD4, 0x94, 0x1A);
         public static readonly Brush CodeBlockBg = FrozenA(0x18, 0x80, 0x80, 0x80);
 
         // Palette suy từ màu nền tool window thật của VS (đọc bằng VSColorTheme,
@@ -182,7 +188,7 @@ namespace VibeLor.VS2022
         /// <summary>Nhãn vai trò trên thẻ tin nhắn: avatar bo góc chữ cái đầu + tên đậm
         /// + badge loại nội dung (Trả lời / Yêu cầu / Thông báo...) để nhận diện
         /// rõ đâu là chat thường, đâu là hành động AI thực hiện.</summary>
-        public static StackPanel RoleHeader(string name, Brush dot, string badge = null)
+        public static StackPanel RoleHeader(string name, Brush dot, string badge = null, Brush badgeBrush = null)
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 6) };
             panel.Children.Add(new Border
@@ -209,9 +215,16 @@ namespace VibeLor.VS2022
             panel.Children.Add(label);
             if (!string.IsNullOrEmpty(badge))
             {
+                // Badge cùng họ màu với vai trò/trạng thái: trả lời/yêu cầu
+                // accent, thông báo vàng, lỗi đỏ — không badge xanh lạc tông.
+                Brush fg = badgeBrush ?? Accent;
+                Brush bg = fg == Danger ? DangerSoftBg
+                    : fg == Warning ? WarningSoftBg
+                    : fg == Success ? SuccessSoftBg
+                    : AccentSoftBg;
                 panel.Children.Add(new Border
                 {
-                    Background = AccentSoftBg,
+                    Background = bg,
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(7, 1, 7, 2),
                     Margin = new Thickness(8, 0, 0, 0),
@@ -222,7 +235,7 @@ namespace VibeLor.VS2022
                         FontFamily = UiFont,
                         FontSize = 9.5,
                         FontWeight = FontWeights.SemiBold,
-                        Foreground = Accent
+                        Foreground = fg
                     }
                 });
             }
@@ -561,6 +574,56 @@ namespace VibeLor.VS2022
             return b;
         }
 
+        /// <summary>Nút pill nhỏ "Chi tiết ›" / "Diff ›" ở cuối hàng hành động:
+        /// nền tint accent + chữ accent + chevron vector cùng màu, hover đậm
+        /// lên — thay expander chữ đen mặc định lạc tông UI (user chê 30/12/2026).
+        /// Bấm xổ/thu nội dung; caller xoay chevron 90° khi đang mở.</summary>
+        public static Button DetailToggle(string label, out Path chevron)
+        {
+            chevron = new Path
+            {
+                Data = Geometry.Parse("M1.5,1 L5.5,5 L1.5,9"),
+                Stroke = Accent,
+                StrokeThickness = 1.6,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Width = 7,
+                Height = 10,
+                Stretch = Stretch.None,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 0, 0),
+                RenderTransformOrigin = new Point(0.5, 0.5)
+            };
+            var content = new StackPanel { Orientation = Orientation.Horizontal };
+            content.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontFamily = UiFont,
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            content.Children.Add(chevron);
+            var b = new Button
+            {
+                Content = content,
+                Template = ButtonTemplate,
+                Background = AccentSoftBg,
+                BorderBrush = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(8, 1, 7, 2),
+                Margin = new Thickness(8, 0, 0, 0),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = "Bấm để xem/thu " + label.ToLowerInvariant()
+            };
+            return b;
+        }
+
         // ---------- Ô nhập ----------
 
         private static readonly ControlTemplate TextBoxTemplate = (ControlTemplate)XamlReader.Parse(
@@ -765,52 +828,6 @@ namespace VibeLor.VS2022
             };
             Fg(cb, EnvironmentColors.ToolWindowTextBrushKey);
             return cb;
-        }
-
-        // Expander có mũi tên lấy theo Foreground theme VS (tránh mũi tên xám tối tàng hình ở Dark theme).
-        private static readonly ControlTemplate ExpanderTemplate = (ControlTemplate)XamlReader.Parse(
-            "<ControlTemplate TargetType=\"Expander\" xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\">" +
-            "  <StackPanel>" +
-            "    <ToggleButton x:Name=\"hdr\" Cursor=\"Hand\" Focusable=\"True\"" +
-            "                  IsChecked=\"{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}\">" +
-            "      <ToggleButton.Template>" +
-            "        <ControlTemplate TargetType=\"ToggleButton\">" +
-            "          <Border Background=\"Transparent\" Padding=\"0,2,4,2\">" +
-            "            <StackPanel Orientation=\"Horizontal\">" +
-            "              <Path x:Name=\"arrow\" Data=\"M 0 0 L 5 4 L 0 8 Z\" VerticalAlignment=\"Center\" Margin=\"0,0,6,0\"" +
-            "                    Fill=\"{Binding Foreground, RelativeSource={RelativeSource AncestorType=Expander}}\" Opacity=\"0.78\"/>" +
-            "              <ContentPresenter Content=\"{Binding Header, RelativeSource={RelativeSource AncestorType=Expander}}\"" +
-            "                                VerticalAlignment=\"Center\"/>" +
-            "            </StackPanel>" +
-            "          </Border>" +
-            "          <ControlTemplate.Triggers>" +
-            "            <Trigger Property=\"IsChecked\" Value=\"True\">" +
-            "              <Setter TargetName=\"arrow\" Property=\"Data\" Value=\"M 0 1 L 8 1 L 4 6 Z\"/></Trigger>" +
-            "          </ControlTemplate.Triggers>" +
-            "        </ControlTemplate>" +
-            "      </ToggleButton.Template>" +
-            "    </ToggleButton>" +
-            "    <ContentPresenter x:Name=\"content\" Visibility=\"Collapsed\"/>" +
-            "  </StackPanel>" +
-            "  <ControlTemplate.Triggers>" +
-            "    <Trigger Property=\"IsExpanded\" Value=\"True\">" +
-            "      <Setter TargetName=\"content\" Property=\"Visibility\" Value=\"Visible\"/></Trigger>" +
-            "  </ControlTemplate.Triggers>" +
-            "</ControlTemplate>");
-
-        public static Expander DetailExpander(string header, UIElement content)
-        {
-            var exp = new Expander
-            {
-                Template = ExpanderTemplate,
-                Header = header,
-                FontSize = 11.5,
-                FontFamily = UiFont,
-                Margin = new Thickness(0, 5, 0, 0),
-                Content = content
-            };
-            Fg(exp, EnvironmentColors.ToolWindowTextBrushKey);
-            return exp;
         }
 
         // ---------- Thẻ ----------

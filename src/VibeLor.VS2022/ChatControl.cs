@@ -1457,30 +1457,47 @@ namespace VibeLor.VS2022
             ScrollToEndIfPinned();
         }
 
-        private void AddSystemCard(string text)
+        /// <summary>Thông báo/lỗi gọn một dòng (chấm màu + nhãn đậm cùng họ
+        /// màu + nội dung), không header vai trò cao như thẻ chat — đây là
+        /// dòng phụ, không được tranh diện tích với trả lời/hành động.</summary>
+        private void AddNoticeCard(string label, Brush color, string text, bool dangerText)
         {
-            var card = Theme.AccentCard(Theme.Warning);
+            var card = Theme.AccentCard(color);
+            card.Margin = new Thickness(12, 4, 12, 4);
             card.ContextMenu = Theme.CopyMenu(() => text);
-            var panel = new StackPanel();
-            panel.Children.Add(Theme.RoleHeader("Hệ thống", Theme.Warning, "Thông báo"));
-            panel.Children.Add(Theme.Text(text, 12.5, false, true));
-            Theme.SetAccentCardContent(card, panel);
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var dot = new Ellipse
+            {
+                Width = 7,
+                Height = 7,
+                Fill = color,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 5, 8, 0)
+            };
+            Grid.SetColumn(dot, 0);
+            grid.Children.Add(dot);
+            var tb = Theme.Text("", 12.5, false, !dangerText);
+            tb.Inlines.Add(new Run(label + ": ") { Foreground = color, FontWeight = FontWeights.SemiBold });
+            var body = new Run(text);
+            if (dangerText) body.Foreground = Theme.Danger;
+            tb.Inlines.Add(body);
+            Grid.SetColumn(tb, 1);
+            grid.Children.Add(tb);
+            Theme.SetAccentCardContent(card, grid);
             _messages.Children.Add(card);
             ScrollToEndIfPinned();
         }
 
+        private void AddSystemCard(string text)
+        {
+            AddNoticeCard("Thông báo", Theme.Warning, text, false);
+        }
+
         private void AddErrorCard(string text)
         {
-            var card = Theme.AccentCard(Theme.Danger);
-            card.ContextMenu = Theme.CopyMenu(() => text);
-            var panel = new StackPanel();
-            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.Danger, "Lỗi"));
-            var tb = Theme.Text(text);
-            tb.Foreground = Theme.Danger;
-            panel.Children.Add(tb);
-            Theme.SetAccentCardContent(card, panel);
-            _messages.Children.Add(card);
-            ScrollToEndIfPinned();
+            AddNoticeCard("Lỗi", Theme.Danger, text, true);
         }
 
         /// <summary>Nhãn chức năng tiếng Việt cho từng tool, để nhận diện rõ
@@ -1508,180 +1525,234 @@ namespace VibeLor.VS2022
             }
         }
 
-        private StackPanel _pendingToolPanel;
+        // Khối hành động đang gom: các tool liên tiếp (1 prompt AI thường
+        // chạy rất nhiều hành động) xếp chung một khối, mỗi hành động đúng
+        // MỘT dòng ~26px — chấm trạng thái + tên hành động + file/lệnh rút
+        // gọn + thống kê diff + Xong/Lỗi/Đang chạy + pill Chi tiết/Diff bấm
+        // mới xổ nội dung. Bản cũ mỗi hành động một thẻ ~100px (badge + chip
+        // tool + dòng chi tiết + dòng kết quả + expander chữ đen) tốn diện
+        // tích và lạc tông màu (user chê 30/12/2026).
+        private Border _actionGroupCard;
+        private StackPanel _actionGroup;
         private TextBlock _pendingToolStatus;
+        private TextBlock _pendingToolStats;
         private Ellipse _pendingToolDot;
+        private Border _pendingToolToggleSlot;
+        private Border _pendingToolBodyHost;
 
-        private static Border BadgeChip(string text, Brush fg, Brush bg)
+        /// <summary>Chi tiết rút gọn cạnh tên hành động: bỏ động từ trùng nhãn
+        /// ("Sửa Forms/X.cs" -> "Forms/X.cs"), trùng nhãn/tên tool thì ẩn.</summary>
+        private static string ToolDetail(string toolName, string title)
         {
-            return new Border
+            if (string.IsNullOrWhiteSpace(title)) return null;
+            string t = title.Trim();
+            foreach (string prefix in new[]
             {
-                Background = bg,
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(7, 1, 7, 2),
-                Margin = new Thickness(0, 0, 6, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
+                "Đọc ", "Liệt kê ", "Tìm ", "Ghi ", "Tạo ", "Sửa ", "Xóa ",
+                "Chạy: ", "Build ", "Chạy test ", "Hỏi chọn phương án: "
+            })
+            {
+                if (t.StartsWith(prefix, StringComparison.Ordinal))
                 {
-                    Text = text,
-                    FontFamily = Theme.UiFont,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = fg
+                    t = t.Substring(prefix.Length).Trim();
+                    break;
                 }
-            };
+            }
+            if (t.Length == 0 ||
+                string.Equals(t, toolName, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(t, ToolLabel(toolName), StringComparison.OrdinalIgnoreCase))
+                return null;
+            return t;
         }
 
-        /// <summary>Thẻ HÀNH ĐỘNG: phân biệt rõ với thẻ Trả lời chat thường bằng
-        /// thanh màu trái + badge HÀNH ĐỘNG + nhãn chức năng + chip tên tool +
-        /// trạng thái Đang chạy/Xong/Lỗi. Kết quả tool gộp vào cùng thẻ này.</summary>
         private void AddToolAction(string toolName, string title)
         {
-            var card = Theme.AccentCard(Theme.Accent);
-            card.ContextMenu = Theme.CopyMenu(() => title);
-            var panel = new StackPanel();
+            // Gom vào khối hành động nếu nó vẫn là phần tử cuối của chat;
+            // có thẻ chat/thông báo chen giữa thì mở khối mới.
+            if (_actionGroup == null || _messages.Children.Count == 0 ||
+                _messages.Children[_messages.Children.Count - 1] != _actionGroupCard)
+            {
+                _actionGroup = new StackPanel();
+                _actionGroupCard = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(1),
+                    Background = Theme.SurfaceBrush,
+                    BorderBrush = Theme.BorderSoftBrush,
+                    Margin = new Thickness(12, 4, 12, 4),
+                    SnapsToDevicePixels = true,
+                    Child = _actionGroup
+                };
+                _messages.Children.Add(_actionGroupCard);
+            }
+            if (_actionGroup.Children.Count > 0)
+            {
+                _actionGroup.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = Theme.BorderSoftBrush,
+                    Opacity = 0.55,
+                    Margin = new Thickness(24, 0, 8, 0)
+                });
+            }
 
-            var headRow = new Grid();
-            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var item = new StackPanel();
+            item.ContextMenu = Theme.CopyMenu(() => title);
+            var row = new Grid { Margin = new Thickness(9, 3, 7, 3) };
+            for (int i = 0; i < 6; i++)
+                row.ColumnDefinitions.Add(new ColumnDefinition
+                {
+                    Width = i == 2 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+                });
 
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             _pendingToolDot = new Ellipse
             {
-                Width = 8,
-                Height = 8,
+                Width = 7,
+                Height = 7,
                 Fill = Theme.Accent,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 7, 0)
+                Margin = new Thickness(0, 0, 8, 0)
             };
-            left.Children.Add(_pendingToolDot);
-            left.Children.Add(BadgeChip("HÀNH ĐỘNG", Theme.Accent, Theme.AccentSoftBg));
-            var func = Theme.Text(ToolLabel(toolName), 12.5, true);
-            func.VerticalAlignment = VerticalAlignment.Center;
-            left.Children.Add(func);
-            if (!string.IsNullOrEmpty(toolName))
-            {
-                var chip = BadgeChip(toolName, Theme.MutedBrush, Theme.CodeBrush);
-                ((TextBlock)chip.Child).FontFamily = Theme.CodeFont;
-                chip.Margin = new Thickness(7, 0, 0, 0);
-                left.Children.Add(chip);
-            }
-            Grid.SetColumn(left, 0);
-            headRow.Children.Add(left);
+            Grid.SetColumn(_pendingToolDot, 0);
+            row.Children.Add(_pendingToolDot);
 
-            _pendingToolStatus = Theme.Text("Đang chạy…", 11, false, true);
-            _pendingToolStatus.VerticalAlignment = VerticalAlignment.Center;
+            var label = Theme.Text(ToolLabel(toolName), 12, true);
+            label.LineHeight = 16;
+            label.VerticalAlignment = VerticalAlignment.Center;
+            if (!string.IsNullOrEmpty(toolName)) label.ToolTip = toolName;
+            Grid.SetColumn(label, 1);
+            row.Children.Add(label);
+
+            string detail = ToolDetail(toolName, title);
+            if (detail != null)
+            {
+                var detailTb = Theme.Text(detail, 11, false, true);
+                detailTb.FontFamily = Theme.CodeFont;
+                detailTb.LineHeight = 15;
+                detailTb.Margin = new Thickness(8, 0, 0, 0);
+                detailTb.VerticalAlignment = VerticalAlignment.Center;
+                detailTb.TextWrapping = TextWrapping.NoWrap;
+                detailTb.TextTrimming = TextTrimming.CharacterEllipsis;
+                detailTb.ToolTip = title;
+                Grid.SetColumn(detailTb, 2);
+                row.Children.Add(detailTb);
+            }
+
+            _pendingToolStats = new TextBlock
+            {
+                FontSize = 11,
+                FontFamily = Theme.UiFont,
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_pendingToolStats, 3);
+            row.Children.Add(_pendingToolStats);
+
+            _pendingToolStatus = Theme.Text("Đang chạy…", 11, true);
+            _pendingToolStatus.LineHeight = 15;
+            _pendingToolStatus.Foreground = Theme.Accent;
             _pendingToolStatus.Margin = new Thickness(8, 0, 0, 0);
-            Grid.SetColumn(_pendingToolStatus, 2);
-            headRow.Children.Add(_pendingToolStatus);
-            panel.Children.Add(headRow);
+            _pendingToolStatus.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(_pendingToolStatus, 4);
+            row.Children.Add(_pendingToolStatus);
 
-            if (!string.IsNullOrWhiteSpace(title) &&
-                !string.Equals(title.Trim(), ToolLabel(toolName), StringComparison.OrdinalIgnoreCase))
+            _pendingToolToggleSlot = new Border { VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(_pendingToolToggleSlot, 5);
+            row.Children.Add(_pendingToolToggleSlot);
+
+            item.Children.Add(row);
+            _pendingToolBodyHost = new Border
             {
-                var detail = Theme.Text(title, 12, false, true);
-                detail.FontFamily = Theme.CodeFont;
-                detail.Margin = new Thickness(15, 3, 0, 0);
-                detail.TextWrapping = TextWrapping.NoWrap;
-                detail.TextTrimming = TextTrimming.CharacterEllipsis;
-                detail.ToolTip = title;
-                panel.Children.Add(detail);
-            }
-
-            Theme.SetAccentCardContent(card, panel);
-            _messages.Children.Add(card);
-            _pendingToolPanel = panel;
+                Margin = new Thickness(24, 1, 8, 7),
+                Visibility = Visibility.Collapsed
+            };
+            item.Children.Add(_pendingToolBodyHost);
+            _actionGroup.Children.Add(item);
             ScrollToEndIfPinned();
-        }
-
-        private void AddToolBody(StackPanel panel, string body, FileChange change)
-        {
-            if (string.IsNullOrEmpty(body)) return;
-            bool isDiff = change != null && !string.IsNullOrEmpty(change.Diff);
-            var tb = new TextBlock
-            {
-                FontFamily = Theme.CodeFont,
-                FontSize = 11.5,
-                TextWrapping = isDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
-                LineHeight = 16,
-                Padding = new Thickness(2, 2, 2, 2)
-            };
-            Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
-            string shown = body.Length > 20000 ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, Sao chép để lấy toàn bộ)" : body;
-            if (isDiff) Theme.RenderDiffLines(tb, shown, false);
-            else tb.Text = shown;
-
-            var innerScroll = new ScrollViewer
-            {
-                Content = tb,
-                MaxHeight = 300,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
-            };
-            Theme.ForwardMouseWheelToParent(innerScroll, _scroll);
-            var codeCard = new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Background = Theme.CodeBrush,
-                BorderBrush = Theme.BorderSoftBrush,
-                Margin = new Thickness(0, 5, 0, 2),
-                Padding = new Thickness(6, 4, 6, 5),
-                Child = innerScroll
-            };
-            panel.Children.Add(Theme.DetailExpander(isDiff ? "Xem diff" : "Chi tiết kết quả", codeCard));
         }
 
         private void AddToolResult(ToolResult result, string toolName)
         {
             if (result == null) return;
             string body = result.Change != null ? result.Change.Diff : result.Output;
-            if (_pendingToolPanel == null)
+            if (_pendingToolStatus == null)
                 AddToolAction(toolName, result.Change != null ? result.Change.Path : "");
-            var panel = _pendingToolPanel;
-            _pendingToolPanel = null;
+            var status = _pendingToolStatus;
+            var stats = _pendingToolStats;
+            var dot = _pendingToolDot;
+            var toggleSlot = _pendingToolToggleSlot;
+            var bodyHost = _pendingToolBodyHost;
+            _pendingToolStatus = null;
+            _pendingToolStats = null;
+            _pendingToolDot = null;
+            _pendingToolToggleSlot = null;
+            _pendingToolBodyHost = null;
 
-            // Dòng kết quả trong cùng thẻ hành động: Xong/Lỗi + thống kê diff.
-            var resultRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(15, 5, 0, 0)
-            };
-            var resultLabel = Theme.Text(result.IsError ? "Lỗi" : "Xong", 11.5, true);
-            resultLabel.Foreground = result.IsError ? Theme.Danger : Theme.Success;
-            resultRow.Children.Add(resultLabel);
-            if (result.Change != null && !string.IsNullOrEmpty(result.Change.Diff))
+            status.Text = result.IsError ? "Lỗi" : "Xong";
+            status.Foreground = result.IsError ? Theme.Danger : Theme.Success;
+            dot.Fill = result.IsError ? Theme.Danger : Theme.Success;
+
+            bool isDiff = result.Change != null && !string.IsNullOrEmpty(result.Change.Diff);
+            if (isDiff)
             {
                 int added, removed;
                 Theme.CountDiffStats(result.Change.Diff, out added, out removed);
                 if (added > 0 || removed > 0)
                 {
-                    var stats = new TextBlock
-                    {
-                        FontSize = 11.5,
-                        FontFamily = Theme.UiFont,
-                        Margin = new Thickness(8, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center
-                    };
                     stats.Inlines.Add(new Run("+" + added) { Foreground = Theme.Success, FontWeight = FontWeights.SemiBold });
-                    stats.Inlines.Add(new Run("  −" + removed) { Foreground = Theme.Danger, FontWeight = FontWeights.SemiBold });
-                    resultRow.Children.Add(stats);
+                    stats.Inlines.Add(new Run(" −" + removed) { Foreground = Theme.Danger, FontWeight = FontWeights.SemiBold });
                 }
             }
-            panel.Children.Add(resultRow);
-            AddToolBody(panel, body, result.Change);
 
-            if (_pendingToolStatus != null)
+            if (!string.IsNullOrEmpty(body))
             {
-                _pendingToolStatus.Text = result.IsError ? "Lỗi" : "Xong";
-                _pendingToolStatus.Foreground = result.IsError ? Theme.Danger : Theme.Success;
-                _pendingToolStatus = null;
-            }
-            if (_pendingToolDot != null)
-            {
-                _pendingToolDot.Fill = result.IsError ? Theme.Danger : Theme.Success;
-                _pendingToolDot = null;
+                var tb = new TextBlock
+                {
+                    FontFamily = Theme.CodeFont,
+                    FontSize = 11.5,
+                    TextWrapping = isDiff ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                    LineHeight = 16,
+                    Padding = new Thickness(2, 2, 2, 2)
+                };
+                Theme.Fg(tb, Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey);
+                string shown = body.Length > 20000
+                    ? body.Substring(0, 20000) + "\n…(đã cắt phần hiển thị, chuột phải Sao chép để lấy toàn bộ)"
+                    : body;
+                if (isDiff) Theme.RenderDiffLines(tb, shown, false);
+                else tb.Text = shown;
+                var innerScroll = new ScrollViewer
+                {
+                    Content = tb,
+                    MaxHeight = 300,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                    HorizontalScrollBarVisibility = isDiff ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled
+                };
+                Theme.ForwardMouseWheelToParent(innerScroll, _scroll);
+                bodyHost.Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1),
+                    Background = Theme.CodeBrush,
+                    BorderBrush = Theme.BorderSoftBrush,
+                    Padding = new Thickness(6, 4, 6, 5),
+                    Child = innerScroll
+                };
+
+                Path chevron;
+                var toggle = Theme.DetailToggle(isDiff ? "Diff" : "Chi tiết", out chevron);
+                toggle.Click += (s, e) =>
+                {
+                    bool open = bodyHost.Visibility != Visibility.Visible;
+                    bodyHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                    chevron.RenderTransform = new RotateTransform(open ? 90 : 0);
+                };
+                toggleSlot.Child = toggle;
+                // Lỗi thì tự xổ để thấy lý do ngay, vẫn thu lại được bằng pill.
+                if (result.IsError)
+                {
+                    bodyHost.Visibility = Visibility.Visible;
+                    chevron.RenderTransform = new RotateTransform(90);
+                }
             }
             ScrollToEndIfPinned();
         }

@@ -280,26 +280,81 @@ def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="<redacted>
 
 
 # ---------------- Chat tối: yêu cầu / trả lời+code / hành động ----------------
-def action_card(c, w, y, label, tool, state, state_color, detail=None, stats=None):
-    hh = 64 if detail else 46
-    card(c, 12, y, w - 24, hh, bar=state_color)
-    badge(c, 24, y + 9, "HÀNH ĐỘNG", WARNING)
-    c.text(112, y + 9, label, 12.5, semi=True)
-    tw = c.tw(tool, 11, mono=True) + 14
-    c.rr(w - 24 - tw, y + 8, tw, 19, 9, fill=blend(ACCENT, c.t["card"], 0.14))
-    c.text(w - 24 - tw + 7, y + 11, tool, 11, ACCENT, mono=True)
-    c.text(24, y + 30, state, 11.5, state_color, semi=True)
-    x = 24 + c.tw(state, 11.5, semi=True) + 10
-    if stats:
-        x += c.text(x, y + 30, stats[0], 11.5, SUCCESS, semi=True) + 7
-        x += c.text(x, y + 30, stats[1], 11.5, DANGER, semi=True) + 12
-    if detail:
-        c.text(x, y + 30, "> " + detail, 11.5, c.t["muted"])
-    return y + hh + 8
+def action_group(c, x, y, w, rows):
+    """Khối hành động gom nhóm: mỗi hành động MỘT dòng ~26px — chấm trạng
+    thái + tên hành động + file/lệnh mono rút gọn + +thêm/-bớt + trạng thái
+    + pill Chi tiết/Diff màu accent (bấm mới xổ). Không badge/chip/dòng
+    kết quả riêng như thẻ cũ ~100px/hành động."""
+    def row_h(r):
+        h = 26
+        if r.get("body"):
+            h += 8 + len(r["body"]) * 16 + 8
+        return h
+    total = sum(row_h(r) for r in rows) + (len(rows) - 1)
+    card(c, x, y, w, total, radius=10)
+    ry = y
+    for i, r in enumerate(rows):
+        if i > 0:
+            c.d.line([(x + 24) * S, ry * S, (x + w - 8) * S, ry * S],
+                     fill=blend(c.t["border"], c.t["card"], 0.55), width=S)
+            ry += 1
+        cy = ry + 13
+        c.d.ellipse([(x + 9) * S, (cy - 3.5) * S, (x + 16) * S, (cy + 3.5) * S],
+                    fill=r["color"])
+        lx = x + 24
+        lx += c.text(lx, ry + 5, r["label"], 12, semi=True) + 8
+        # phía phải: pill Chi tiết/Diff + trạng thái + thống kê
+        rx = x + w - 7
+        if r.get("pill"):
+            pw = c.tw(r["pill"], 11, semi=True) + 24
+            rx -= pw
+            c.rr(rx, ry + 3, pw, 20, 8, fill=blend(ACCENT, c.t["card"], 0.16))
+            c.text(rx + 8, ry + 6, r["pill"], 11, ACCENT, semi=True)
+            # chevron vector: > khi thu, v khi xổ
+            chx, chy = rx + pw - 11, cy
+            if r.get("body"):
+                c.d.line([((chx - 4) * S, (chy - 2) * S), (chx * S, (chy + 2.5) * S),
+                          ((chx + 4) * S, (chy - 2) * S)], fill=ACCENT, width=int(1.6 * S), joint="curve")
+            else:
+                c.d.line([((chx - 2) * S, (chy - 4) * S), ((chx + 2.5) * S, chy * S),
+                          ((chx - 2) * S, (chy + 4) * S)], fill=ACCENT, width=int(1.6 * S), joint="curve")
+            rx -= 8
+        sw = c.tw(r["state"], 11, semi=True)
+        rx -= sw
+        c.text(rx, ry + 6, r["state"], 11, r["color"], semi=True)
+        if r.get("stats"):
+            stats_w = c.tw(r["stats"][0], 11, semi=True) + 5 + c.tw(r["stats"][1], 11, semi=True)
+            rx -= stats_w + 8
+            sx = rx
+            sx += c.text(sx, ry + 6, r["stats"][0], 11, SUCCESS, semi=True) + 5
+            c.text(sx, ry + 6, r["stats"][1], 11, DANGER, semi=True)
+        if r.get("detail"):
+            maxw = rx - 8 - lx
+            shown = r["detail"]
+            while shown and c.tw(shown, 11, mono=True) > maxw:
+                shown = shown[:-1]
+            if shown != r["detail"]:
+                shown = shown.rstrip() + "…"
+            if shown:
+                c.text(lx, ry + 6, shown, 11, c.t["muted"], mono=True)
+        ry += 26
+        if r.get("body"):
+            bh = len(r["body"]) * 16 + 12
+            card(c, x + 24, ry + 1, w - 32, bh, fill=c.t["code"], radius=8)
+            by = ry + 7
+            for kind, line in r["body"]:
+                color = SUCCESS if kind == "+" else DANGER if kind == "-" else c.t["text"]
+                if kind in "+-":
+                    bg = blend(SUCCESS if kind == "+" else DANGER, c.t["code"], 0.18)
+                    c.d.rectangle([(x + 30) * S, (by - 1) * S, (x + w - 14) * S, (by + 14) * S], fill=bg)
+                c.text(x + 34, by, line, 11, color, mono=True)
+                by += 16
+            ry += bh + 4
+    return y + total + 8
 
 
 def chat_dark():
-    w, h = 540, 800
+    w, h = 540, 732
     c = Canvas(w, h, DARK)
     y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 2
     card(c, 12, y, w - 24, 74, fill=blend(ACCENT, DARK["bg"], 0.16),
@@ -325,12 +380,17 @@ def chat_dark():
         c.text(34, cy, line, 11.5, (190, 220, 255), mono=True)
         cy += 18
     y += 178
-    y = action_card(c, w, y, "Đọc file", "read_file", "Xong", SUCCESS,
-                    "Forms/ReportForm.cs")
-    y = action_card(c, w, y, "Sửa file", "edit_file", "Xong", SUCCESS,
-                    "Xem diff", ("+6", "-2"))
-    y = action_card(c, w, y, "Build", "build_solution", "Đang chạy…", ACCENT,
-                    "MSBuild VS2022")
+    y = action_group(c, 12, y, w - 24, [
+        dict(label="Đọc file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Tìm trong code", detail='"ReportExporter"', state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Sửa file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, stats=("+6", "-2"), pill="Diff"),
+        dict(label="Tạo file", detail="Forms/ExportHelper.cs", state="Xong",
+             color=SUCCESS, stats=("+18", "-0"), pill="Diff"),
+        dict(label="Build", detail="solution", state="Đang chạy…", color=ACCENT),
+    ])
     input_area(c, w, h - 232, status="Build…  •  42s  •  model đang phản hồi  •  hàng đợi 2",
                dot=ACCENT, running=True,
                queue=("Rà lại @Forms/ReportForm.cs sau khi build xong",
@@ -416,6 +476,52 @@ def composer_demo():
                     "Viết test cho nút xuất Excel"),
              placeholder="Mô tả việc cần làm, hoặc hỏi VibeLor…")
     c.save("composer-demo.png")
+
+
+# ---------------- Demo riêng khối hành động gọn ----------------
+def action_demo():
+    w, h = 560, 528
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Hành động AI — một dòng mỗi việc, gom một khối", 15, semi=True)
+    c.text(54, 34, "Chỉ tên hành động + trạng thái; pill Chi tiết/Diff bấm mới xổ · lỗi tự xổ",
+           11.5, c.t["muted"])
+    y = 62
+    c.text(16, y, "Một prompt chạy 7 hành động (theme tối):", 12, c.t["muted"], semi=True)
+    y = action_group(c, 16, y + 22, w - 32, [
+        dict(label="Đọc file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Tìm trong code", detail='"btnExport"', state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Sửa file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, stats=("+6", "-2"), pill="Diff",
+             body=[("-", "-    btnExport.Visible = false;"),
+                   ("+", "+    btnExport.Visible = true;"),
+                   ("+", "+    btnExport.Click += BtnExport_Click;")]),
+        dict(label="Build", detail="solution", state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Chạy test", detail="ReportTests", state="Lỗi",
+             color=DANGER, pill="Chi tiết",
+             body=[(" ", "FAIL Export_GridRong: Expected 0 rows, got 1")]),
+        dict(label="Sửa file", detail="Forms/ExportHelper.cs", state="Đang chạy…",
+             color=ACCENT),
+        dict(label="Git status", state="Xong", color=SUCCESS, pill="Chi tiết"),
+    ]) + 6
+    c.text(16, y, "Cùng khối ở theme sáng:", 12, c.t["muted"], semi=True)
+    # vẽ khối sáng trên nền sáng riêng
+    ly = y + 22
+    c.rr(16, ly, w - 32, 3 * 26 + 2 + 16, 12, fill=LIGHT["bg"], outline=LIGHT["border"])
+    saved = c.t
+    c.t = LIGHT
+    action_group(c, 24, ly + 8, w - 48, [
+        dict(label="Đọc file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, pill="Chi tiết"),
+        dict(label="Sửa file", detail="Forms/ReportForm.cs", state="Xong",
+             color=SUCCESS, stats=("+6", "-2"), pill="Diff"),
+        dict(label="Build", detail="solution", state="Đang chạy…", color=ACCENT),
+    ])
+    c.t = saved
+    c.save("action-demo.png")
 
 
 # ---------------- Settings tối: preset + list model + pill duyệt ----------------
@@ -596,6 +702,7 @@ def choice_dark():
 
 chat_dark()
 chat_light()
+action_demo()
 composer_demo()
 settings_dark()
 approval_dark()
