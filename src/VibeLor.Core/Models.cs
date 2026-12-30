@@ -61,6 +61,11 @@ namespace VibeLor.Core
         public string ExtraHeadersJson = "";
         public string Language = "vi";
         public bool InlineCompletion = false;
+        // Hiện tab VibeLor mặc định ngay khi mở Visual Studio (user 30/12/2026:
+        // cài xong không thấy tool đâu cả). Không cần thì đóng tab; bỏ tick trong
+        // Cài đặt nếu không muốn tự hiện ở lần mở VS sau. Settings cũ thiếu field
+        // này vẫn mặc định true nhờ initializer khi deserialize.
+        public bool ShowOnStartup = true;
         public int InlineDebounceMs = 900;
         public int TerminalTimeoutSeconds = 180;
         public int MaxAgentSteps = 40;

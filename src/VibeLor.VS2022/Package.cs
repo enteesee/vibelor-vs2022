@@ -13,7 +13,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.8")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.9")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -82,6 +82,18 @@ namespace VibeLor.VS2022
                 AddCommand(commandService, CommandIds.RefactorSelection, (s, e) => SelectionPrompt("Refactor đoạn code đang chọn cho sạch, giữ nguyên hành vi, build/test kiểm chứng."));
                 AddCommand(commandService, CommandIds.AddTestsSelection, (s, e) => SelectionPrompt("Viết unit test cho đoạn code đang chọn theo framework sẵn có của solution, chạy test kiểm chứng."));
                 AddCommand(commandService, CommandIds.InlineComplete, (s, e) => InlineCompletion.TriggerManual());
+            }
+
+            // Hiện mặc định lên UI ngay khi mở VS (user chốt 30/12/2026: cài xong
+            // không thấy tool đâu cả, để hiển thị mặc định, không cần thì đóng lại).
+            // Package đã autoload cả NoSolution + SolutionExists nên đoạn này chạy
+            // mỗi lần mở VS, không phụ thuộc menu/phím tắt. Đóng tab chỉ ẩn trong
+            // phiên hiện tại; muốn tắt hẳn tự hiện thì bỏ tick trong Cài đặt.
+            // Bọc try/catch + log: lỗi hiện cửa sổ không được giết package load.
+            if (Settings != null && Settings.ShowOnStartup)
+            {
+                try { ShowToolWindow(); }
+                catch (Exception ex) { LogLoadError(appDir, ex); }
             }
         }
 

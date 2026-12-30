@@ -181,6 +181,13 @@ class Program
             Check("key-not-plain", !raw.Contains("secret-key"));
             var loaded = storage.LoadSettings();
             Check("settings-roundtrip", loaded.ApiKey == "secret-key" && loaded.Model == "qwen3.8-flash");
+            // Hiện mặc định khi mở VS: mặc định bật, settings cũ thiếu field vẫn bật,
+            // user bỏ tick (false) thì lưu/đọc lại giữ nguyên false.
+            Check("show-on-startup-default", new AiSettings().ShowOnStartup && loaded.ShowOnStartup);
+            File.WriteAllText(Path.Combine(appDir, "settings.json"), "{\"Model\":\"old\"}");
+            Check("show-on-startup-old-settings", storage.LoadSettings().ShowOnStartup);
+            storage.SaveSettings(new AiSettings { ShowOnStartup = false });
+            Check("show-on-startup-off-roundtrip", storage.LoadSettings().ShowOnStartup == false);
 
             // Session roundtrip
             var history = new System.Collections.Generic.List<ChatMessage>

@@ -55,7 +55,7 @@ Agent gọi tool thật, không chỉ nói miệng:
 ### Trong editor
 - Chuột phải đoạn code đang chọn: **Giải thích / Sửa lỗi / Refactor / Viết test**.
 - **Gợi ý code inline kiểu Copilot**: ghost text xám khi gõ, `Tab` nhận, `Esc` bỏ (bật trong Cài đặt, mặc định tắt vì tốn token). Gọi tay: `Ctrl+Alt+Shift+Space`.
-- Mở trợ lý: **View > Other Windows > VibeLor**, **Tools > VibeLor** hoặc `Ctrl+Alt+Shift+I`.
+- **Hiện mặc định khi mở Visual Studio**: tab VibeLor tự hiện (dock cùng Solution Explorer) mỗi lần mở VS, không cần tìm menu; không cần thì đóng tab như cửa sổ thường. Muốn tắt tự hiện: **Cài đặt** → bỏ tick *Hiện VibeLor mặc định khi mở Visual Studio*. Mở lại bất cứ lúc nào: **View > Other Windows > VibeLor**, **Tools > VibeLor** hoặc `Ctrl+Alt+Shift+I`.
 
 ### Skill định hướng Qwen 3.8 theo mô hình Cline / Continue (ít token)
 Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh bởi skill quá dài:
@@ -75,7 +75,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 
 1. Vào **GitHub Releases** của repo này, tải `VibeLor.VS2022-x64.zip`, giải nén.
 2. Đóng Visual Studio 2022, double-click `VibeLor.VS2022.vsix`, chọn Visual Studio 2022, **Install**.
-3. Mở lại VS2022: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+Shift+I`).
+3. Mở lại VS2022: tab **VibeLor tự hiện mặc định** (dock cùng Solution Explorer), không cần tìm menu; không cần thì đóng tab, tắt tự hiện trong **Cài đặt**. Mở lại: **View > Other Windows > VibeLor** (hoặc **Tools > VibeLor**, `Ctrl+Alt+Shift+I`).
 4. Bấm **Cài đặt**, nhập Base URL + API key + model (ví dụ `qwen3.8-flash`), **Kiểm tra kết nối**, **Lưu**.
 5. Chọn chế độ `Agent` + duyệt `Ask`, gõ yêu cầu, ví dụ: *"Thêm tính năng xuất Excel cho form báo cáo, build kiểm chứng giúp tôi"*.
 

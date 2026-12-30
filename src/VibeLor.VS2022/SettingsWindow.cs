@@ -21,7 +21,7 @@ namespace VibeLor.VS2022
         private PasswordBox _apiKey;
         private ComboBox _reasoning, _proxyMode, _approval;
         private TextBox _maxTokens, _context, _temperature, _maxSteps;
-        private CheckBox _inline, _nativeTools, _showKey;
+        private CheckBox _inline, _nativeTools, _showKey, _showOnStartup;
         private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest;
         private bool _syncingApproval;
         private Button _testBtn, _modelsBtn, _saveBtn;
@@ -217,6 +217,9 @@ namespace VibeLor.VS2022
             _inline = Theme.Check("Gợi ý code inline khi gõ (kiểu Copilot, Tab nhận / Esc bỏ — tốn token, mặc định tắt)",
                 _s.InlineCompletion);
             rights.Children.Add(_inline);
+            _showOnStartup = Theme.Check("Hiện VibeLor mặc định khi mở Visual Studio (không cần thì đóng tab; bỏ tick để không tự hiện)",
+                _s.ShowOnStartup);
+            rights.Children.Add(_showOnStartup);
 
             // ----- Thẻ 3: Mạng / riêng tư -----
             var net = Section(panel, "Mạng / riêng tư", "Không telemetry, không analytics, không gửi dữ liệu đi nơi khác.");
@@ -366,6 +369,7 @@ namespace VibeLor.VS2022
                 AutoApproveBuildTest = _autoBuildTest.IsChecked == true,
                 Mode = _s.Mode,
                 InlineCompletion = _inline.IsChecked == true,
+                ShowOnStartup = _showOnStartup.IsChecked == true,
                 InlineDebounceMs = _s.InlineDebounceMs,
                 TerminalTimeoutSeconds = _s.TerminalTimeoutSeconds,
                 ProxyMode = (string)_proxyMode.SelectedItem,
@@ -408,6 +412,7 @@ namespace VibeLor.VS2022
             _s.AutoApproveTerminal = draft.AutoApproveTerminal;
             _s.AutoApproveBuildTest = draft.AutoApproveBuildTest;
             _s.InlineCompletion = draft.InlineCompletion;
+            _s.ShowOnStartup = draft.ShowOnStartup;
             _s.ProxyMode = draft.ProxyMode;
             _s.ProxyUrl = draft.ProxyUrl;
             _s.ExtraHeadersJson = draft.ExtraHeadersJson;
