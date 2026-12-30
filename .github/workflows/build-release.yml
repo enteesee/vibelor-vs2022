@@ -26,6 +26,24 @@ jobs:
       - name: Test core
         run: dotnet run --project tests/VibeLor.Tests -c Release
 
+      # Chặn tái phát lỗi "package did not load correctly" trên VS2022 bản thấp
+      # (đã dính thật trên 17.9.5): SDK/Threading phải pin baseline 17.0, vì biên
+      # dịch với SDK 17.14 thì DLL đòi Microsoft.VisualStudio.Threading 17.14.0.0
+      # mà VS < 17.14 không có. Nâng pin chỉ khi manifest nâng sàn VS tương ứng.
+      - name: Guard SDK baseline 17.0
+        shell: pwsh
+        run: |
+          $csproj = Get-Content src/VibeLor.VS2022/VibeLor.VS2022.csproj -Raw
+          foreach ($pin in @(
+            'Microsoft.VisualStudio.SDK" Version="17.0.',
+            'Microsoft.VisualStudio.Threading" Version="17.0.'
+          )) {
+            if ($csproj -notmatch [regex]::Escape($pin)) {
+              throw "Pin SDK/Threading phải ở baseline 17.0 (thiếu '$pin') — xem comment trong csproj"
+            }
+          }
+          Write-Host "SDK/Threading pin baseline 17.0 OK"
+
       # Project extension là VSIX classic (non-SDK) cho VS2022: SDK-style trên 17.x
       # chỉ biên dịch DLL, không import Microsoft.VsSDK.targets nên không sinh .vsix.
       # Bắt buộc MSBuild của Visual Studio, không dùng dotnet build cho bước này.

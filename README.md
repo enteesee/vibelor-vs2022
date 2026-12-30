@@ -114,6 +114,7 @@ Thiết kế tách 3 lớp để model yếu không bị loãng ngữ cảnh b�
 | Thư mục skill .md bổ sung | (trống) | Skill riêng của bạn/thuộc team |
 
 ### Xử lý sự cố thường gặp
+- **"VibeLorPackage did not load correctly"**: bản cũ (≤1.2.3) biên dịch với SDK 17.14 nên đòi `Microsoft.VisualStudio.Threading` 17.14.0.0 — VS2022 bản thấp hơn không có, package không load được (build cũng báo thiếu Threading 17.14). Từ 1.2.4 SDK pin baseline 17.0, chạy mọi VS2022 17.x, không cần tự cài thêm NuGet Threading. Gỡ bản cũ trong **Extensions > Manage Extensions** rồi cài bản mới; còn lỗi thì xem `%AppData%\VibeLor\VS2022\package-load.log` và `ActivityLog.xml` (mở VS bằng `devenv /log`).
 - **Không thấy menu Tools > VibeLor**: bản VSIX đóng ngoài Windows có thể thiếu menu — mở qua **View > Other Windows**, hoặc cài bản release build trên Windows.
 - **Kiểm tra kết nối lỗi**: kiểm tra Base URL có đúng đuôi `/v1` chưa, proxy nội bộ, key còn hạn không. Gateway chặn `GET /models` không sao, nút kiểm tra sẽ ping chat thay thế.
 - **Model trả lời mà không gọi tool**: tắt **Native tool-calling** để dùng JSON fallback, hoặc đổi model hỗ trợ tools tốt hơn.
@@ -164,7 +165,8 @@ msbuild src\VibeLor.VS2022\VibeLor.VS2022.csproj /p:Configuration=Release /p:Pla
 
 ```
 src/VibeLor.Core/      Lõi agent (netstandard2.0): API client streaming, tool, diff, skill, storage
-src/VibeLor.VS2022/    Extension VS2022 (net48, VSSDK 17.14, project VSIX classic non-SDK —
+src/VibeLor.VS2022/    Extension VS2022 (net48, VSSDK pin baseline 17.0 để chạy mọi VS2022 17.x,
+                       project VSIX classic non-SDK —
                        SDK-style trên VS2022 không sinh .vsix): package, tool window WPF dựng bằng code
                        (Theme/ChatControl/SettingsWindow/ApprovalDialog), VSCT menu, inline completion
 skills/                Skill .md đóng kèm

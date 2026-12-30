@@ -116,8 +116,19 @@
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
-    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
+    <!-- QUAN TRỌNG — pin SDK ở baseline VS2022 RTM 17.0, KHÔNG nâng theo bản VS mới nhất:
+         manifest hứa chạy mọi VS2022 [17.0,18.0), nhưng biên dịch với SDK 17.14 thì DLL
+         tham chiếu Microsoft.VisualStudio.Threading Version=17.14.0.0; máy cài VS2022
+         bản thấp hơn 17.14 không có assembly đó (ExcludeAssets=runtime nên VSIX không
+         mang theo, phải dùng bản của VS) -> mở VS báo "VibeLorPackage did not load
+         correctly" (FileLoadException), và lúc build cũng báo thiếu Threading 17.14
+         phải tự NuGet cài thêm. Pin 17.0.31902.203 + Threading 17.0.64 thì mọi VS2022
+         17.x đều có sẵn assembly tương thích. Chỉ nâng khi manifest nâng sàn tương ứng. -->
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.0.31902.203" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VisualStudio.Threading" Version="17.0.64" ExcludeAssets="runtime" />
+    <!-- BuildTools không có bản 17.0.31902.203 (restore NU1603 nhảy lên 17.1.4054);
+         pin thẳng 17.1.4054 — bản thấp nhất còn tồn tại, build được trên VS 17.9.5. -->
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.1.4054" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
     <!-- Trực tiếp (SettingsWindow dùng Newtonsoft.Json.Linq), không phụ thuộc transitive
          qua VibeLor.Core. ForceIncludeInVSIX=true là BẮT BUỘC: Microsoft.VsSDK.targets
          mặc định SuppressFromVsix "Newtonsoft.Json.dll" (VS có sẵn bản của nó) nên DLL

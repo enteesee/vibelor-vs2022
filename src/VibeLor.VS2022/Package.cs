@@ -13,7 +13,7 @@ using Task = System.Threading.Tasks.Task;
 namespace VibeLor.VS2022
 {
     [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
-    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.0.0")]
+    [InstalledProductRegistration("VibeLor", "Vibe code A-Z trong Visual Studio 2022 với API OpenAI-compatible (Qwen 3.8 / gateway nội bộ).", "1.2.4")]
     [ProvideMenuResource("Menus.ctmenu", 1)]
     [ProvideToolWindow(typeof(ChatToolWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindSolutionExplorer)]
     [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
@@ -27,22 +27,41 @@ namespace VibeLor.VS2022
         internal VsHost Host { get; private set; }
         internal ChatControl Chat { get; set; }
 
+        // KHÔNG để exception thoát khỏi InitializeAsync: bất kỳ lỗi nào ở đây (settings
+        // hỏng, DPAPI, thư mục AppData không ghi được, service chưa sẵn sàng...) đều làm
+        // VS báo "VibeLorPackage did not load correctly" và extension chết toàn bộ.
+        // Lỗi được ghi log + dùng mặc định, package vẫn load và đăng ký lệnh.
         protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
         {
             Instance = this;
             string appDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                 "VibeLor", "VS2022");
-            Storage = new Storage(appDir, Dpapi.Protect, Dpapi.Unprotect);
-            Settings = Storage.LoadSettings();
-            // Đồng bộ skill đóng kèm (ghi đè bản mới cho user cũ, dọn file cũ đổi tên, giữ nguyên skill user tự thêm)
-            SeedSkills();
+            try
+            {
+                Storage = new Storage(appDir, Dpapi.Protect, Dpapi.Unprotect);
+                Settings = Storage.LoadSettings();
+                // Đồng bộ skill đóng kèm (ghi đè bản mới cho user cũ, dọn file cũ đổi tên, giữ nguyên skill user tự thêm)
+                SeedSkills();
+            }
+            catch (Exception ex)
+            {
+                LogLoadError(appDir, ex);
+                if (Settings == null) Settings = new AiSettings();
+            }
 
             await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-            var dte = await GetServiceAsync(typeof(EnvDTE.DTE)) as DTE2;
-            Host = new VsHost(dte);
-
-            var commandService = await GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService;
+            OleMenuCommandService commandService = null;
+            try
+            {
+                var dte = await GetServiceAsync(typeof(EnvDTE.DTE)) as DTE2;
+                Host = new VsHost(dte);
+                commandService = await GetServiceAsync(typeof(IMenuCommandService)) as OleMenuCommandService;
+            }
+            catch (Exception ex)
+            {
+                LogLoadError(appDir, ex);
+            }
             if (commandService != null)
             {
                 AddCommand(commandService, CommandIds.ShowToolWindow, (s, e) => ShowToolWindow());
@@ -54,6 +73,17 @@ namespace VibeLor.VS2022
                 AddCommand(commandService, CommandIds.AddTestsSelection, (s, e) => SelectionPrompt("Viết unit test cho đoạn code đang chọn theo framework sẵn có của solution, chạy test kiểm chứng."));
                 AddCommand(commandService, CommandIds.InlineComplete, (s, e) => InlineCompletion.TriggerManual());
             }
+        }
+
+        private static void LogLoadError(string appDir, Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(appDir);
+                File.AppendAllText(Path.Combine(appDir, "package-load.log"),
+                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + ex + Environment.NewLine);
+            }
+            catch { }
         }
 
         private void SeedSkills()
