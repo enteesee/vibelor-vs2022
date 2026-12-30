@@ -118,9 +118,16 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="17.14.2142" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers" />
-    <!-- Trực tiếp (SettingsWindow dùng Newtonsoft.Json.Linq) và để DLL chắc chắn vào VSIX,
-         không phụ thuộc transitive qua VibeLor.Core (transitive có thể bị Private=false). -->
-    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- Trực tiếp (SettingsWindow dùng Newtonsoft.Json.Linq), không phụ thuộc transitive
+         qua VibeLor.Core. ForceIncludeInVSIX=true là BẮT BUỘC: Microsoft.VsSDK.targets
+         mặc định SuppressFromVsix "Newtonsoft.Json.dll" (VS có sẵn bản của nó) nên DLL
+         bị loại khỏi VSIX dù copy-local; metadata này là cơ chế ghi đè chính thức
+         (CopyMetadataByLookup chép ForceIncludeInVSIX từ PackageReference sang
+         VSIXCopyLocalReferenceSourceItem). Thiếu nó CI chết ở bước kiểm chứng ruột
+         VSIX: "VSIX thiếu 'Newtonsoft.Json.dll'". -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3">
+      <ForceIncludeInVSIX>true</ForceIncludeInVSIX>
+    </PackageReference>
     <!-- Reference assemblies net48: máy CI/không có targeting pack vẫn biên dịch được;
          trên VS2022 có targeting pack thì gói này chỉ là dự phòng, không vào VSIX. -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
