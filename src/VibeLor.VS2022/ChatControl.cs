@@ -55,6 +55,7 @@ namespace VibeLor.VS2022
         private string _modelsLoadedFor = "";
         private bool _loadingModels;
         private TextBlock _status, _tokenLabel, _modelLabel;
+        private TokenStats _tokenStats = new TokenStats(); // thống kê bền vững, bấm nhãn token để xem
         private Ellipse _statusDot;
         private RichTextBox _streamingText; // chữ chọn/copy từng đoạn được ngay khi đang stream
         private Border _streamingCard;
@@ -73,6 +74,7 @@ namespace VibeLor.VS2022
             _settings = settings;
             _host = host;
             _agent = NewAgent();
+            try { _tokenStats = _storage.LoadTokenStats(); } catch { _tokenStats = new TokenStats(); }
             _renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _renderTimer.Tick += (s, e) => { FlushStreamingRender(); TickHeartbeat(); };
             Unloaded += OnUnloaded;
@@ -92,6 +94,7 @@ namespace VibeLor.VS2022
             var history = _agent != null ? new System.Collections.Generic.List<ChatMessage>(_agent.History) : null;
             var usage = _agent != null ? _agent.TotalUsage : null;
             var lastUsage = _agent != null ? _agent.LastUsage : null;
+            long requests = _agent != null ? _agent.RequestsWithUsage : 0;
             _storage = storage;
             _settings = settings;
             _host = host;
@@ -99,6 +102,8 @@ namespace VibeLor.VS2022
             if (history != null) _agent.History.AddRange(history);
             if (usage != null) _agent.TotalUsage = usage;
             if (lastUsage != null) _agent.LastUsage = lastUsage;
+            _agent.RequestsWithUsage = requests;
+            try { _tokenStats = _storage.LoadTokenStats(); } catch { }
             _suppressToolbarSync = true;
             try
             {
@@ -233,7 +238,9 @@ namespace VibeLor.VS2022
             _tokenLabel.Margin = new Thickness(10, 0, 0, 0);
             _tokenLabel.TextWrapping = TextWrapping.NoWrap;
             _tokenLabel.TextTrimming = TextTrimming.CharacterEllipsis;
-            _tokenLabel.MaxWidth = 260;
+            _tokenLabel.MaxWidth = 300;
+            _tokenLabel.Cursor = Cursors.Hand;
+            _tokenLabel.MouseLeftButtonUp += (s2, e2) => ShowTokenStats();
             Grid.SetColumn(_tokenLabel, 3);
             statusBar.Children.Add(_tokenLabel);
             DockPanel.SetDock(statusBar, Dock.Bottom);
@@ -1133,10 +1140,12 @@ namespace VibeLor.VS2022
             var history = new System.Collections.Generic.List<ChatMessage>(_agent.History);
             var usage = _agent.TotalUsage;
             var lastUsage = _agent.LastUsage;
+            long requests = _agent.RequestsWithUsage;
             _agent = NewAgent();
             _agent.History.AddRange(history);
             _agent.TotalUsage = usage;
             _agent.LastUsage = lastUsage;
+            _agent.RequestsWithUsage = requests;
         }
 
         private void SyncApprovalCombo()
@@ -1417,6 +1426,15 @@ namespace VibeLor.VS2022
                         AddToolResult(ev.Result, ev.Call != null ? ev.Call.Name : null);
                         break;
                     case "usage":
+                        // Cộng delta (đã khử trùng snapshot) vào thống kê bền
+                        // vững ngay khi gateway trả usage: đóng VS giữa lượt
+                        // cũng không mất số token đã tiêu.
+                        try
+                        {
+                            _tokenStats = _storage.RecordTokenUsage(
+                                _settings.Model, ev.UsageDelta, ev.UsageIsNewRequest);
+                        }
+                        catch { /* thống kê lỗi không được phá lượt chat */ }
                         UpdateTokenLabel();
                         break;
                     case "error":
@@ -2361,36 +2379,165 @@ namespace VibeLor.VS2022
             dlg.ShowDialog();
         }
 
+        private static string FormatCompact(long n)
+        {
+            if (n >= 1000000) return (n / 1000000.0).ToString("0.##") + "tr";
+            if (n >= 10000) return (n / 1000.0).ToString("0.#") + "k";
+            return n.ToString("N0");
+        }
+
+        private static string BucketLine(string label, TokenUsageBucket b)
+        {
+            if (b == null) b = new TokenUsageBucket();
+            string line = label + ": " + b.TotalTokens.ToString("N0") + " token" +
+                " (vào " + b.PromptTokens.ToString("N0") +
+                " · ra " + b.CompletionTokens.ToString("N0");
+            if (b.CachedTokens > 0) line += " · cache " + b.CachedTokens.ToString("N0");
+            line += ") · " + b.Requests.ToString("N0") + " lượt gọi";
+            if (b.Requests > 0)
+                line += " · trung bình " + (b.TotalTokens / b.Requests).ToString("N0") + "/lượt";
+            return line;
+        }
+
         private void UpdateTokenLabel()
         {
             var total = _agent.TotalUsage;
             var last = _agent.LastUsage;
-            if (total.EffectiveTotalTokens <= 0 && last.EffectiveTotalTokens <= 0)
+            var today = _tokenStats.Day(DateTime.Now);
+            if (total.EffectiveTotalTokens <= 0 && last.EffectiveTotalTokens <= 0 &&
+                _tokenStats.Total.TotalTokens <= 0)
             { _tokenLabel.Text = ""; _tokenLabel.ToolTip = null; return; }
             // % context tính từ lượt gọi GẦN NHẤT, tuyệt đối không lấy tổng
             // cộng dồn cả phiên chia context window — agent chạy nhiều bước,
             // mỗi bước gửi lại lịch sử nên tổng phiên vượt context nhiều lần
             // là bình thường (bản cũ hiện 306% context, user báo 30/12/2026).
-            string text = "Token phiên " + total.EffectiveTotalTokens.ToString("N0");
+            string text = "Phiên " + FormatCompact(total.EffectiveTotalTokens) +
+                " · Hôm nay " + FormatCompact(today.TotalTokens);
             double pct = _agent.LastUsage.ContextPercent(_settings.ContextWindow);
             if (_settings.ContextWindow > 0 && last.EffectiveTotalTokens > 0)
                 text += " · context ~" + pct.ToString("0") + "%";
             _tokenLabel.Text = text;
             _tokenLabel.ToolTip =
-                "Tổng phiên (cộng dồn mọi bước): vào " + total.PromptTokens.ToString("N0") +
+                "Bấm để xem thống kê token đầy đủ.\n" +
+                "Phiên này: vào " + total.PromptTokens.ToString("N0") +
                 " · ra " + total.CompletionTokens.ToString("N0") +
-                " · tổng " + total.EffectiveTotalTokens.ToString("N0") + " token.\n" +
+                " · tổng " + total.EffectiveTotalTokens.ToString("N0") + " token" +
+                " · " + _agent.RequestsWithUsage.ToString("N0") + " lượt gọi.\n" +
+                BucketLine("Hôm nay", today) + "\n" +
+                BucketLine("Tổng mọi thời gian", _tokenStats.Total) + "\n" +
                 "Lượt gọi gần nhất: vào " + last.PromptTokens.ToString("N0") +
                 " · ra " + last.CompletionTokens.ToString("N0") +
                 " · tổng " + last.EffectiveTotalTokens.ToString("N0") +
                 " / context window " + _settings.ContextWindow.ToString("N0") +
                 " token = ~" + pct.ToString("0") + "% context.\n" +
-                "% context chỉ tính theo lượt gần nhất; tổng phiên cộng dồn vượt " +
-                "100% context là bình thường." +
+                "Context window là trần của MỘT lượt gọi; tổng phiên cộng dồn " +
+                "vượt 100% context là bình thường. Ngân sách lịch sử gửi mỗi " +
+                "lượt tối đa ~" + _settings.HistoryBudgetTokens.ToString("N0") +
+                " token (60% context, phần còn lại dự trữ output + tool)." +
                 (pct > 100
                     ? "\nLượt gần nhất vượt 100%: Context window trong Cài đặt đang " +
                       "nhỏ hơn context thật của model — tăng lên cho khớp model."
                     : "");
+        }
+
+        /// <summary>Hộp thống kê token đã tiêu: phiên / hôm nay / 7 ngày /
+        /// tổng mọi thời gian / theo model + giải thích context window.</summary>
+        private void ShowTokenStats()
+        {
+            try { _tokenStats = _storage.LoadTokenStats(); } catch { }
+            var total = _agent.TotalUsage;
+            var last = _agent.LastUsage;
+            double pct = last.ContextPercent(_settings.ContextWindow);
+            var sb = new StringBuilder();
+            sb.AppendLine("Phiên này: " + total.EffectiveTotalTokens.ToString("N0") + " token" +
+                " (vào " + total.PromptTokens.ToString("N0") +
+                " · ra " + total.CompletionTokens.ToString("N0") +
+                (total.CachedTokens > 0 ? " · cache " + total.CachedTokens.ToString("N0") : "") +
+                ") · " + _agent.RequestsWithUsage.ToString("N0") + " lượt gọi");
+            sb.AppendLine(BucketLine("Hôm nay", _tokenStats.Day(DateTime.Now)));
+            sb.AppendLine(BucketLine("7 ngày gần nhất", _tokenStats.LastDays(7, DateTime.Now)));
+            sb.AppendLine(BucketLine("30 ngày gần nhất", _tokenStats.LastDays(30, DateTime.Now)));
+            sb.AppendLine(BucketLine("Tổng mọi thời gian" +
+                (string.IsNullOrEmpty(_tokenStats.Since) ? "" : " (từ " + _tokenStats.Since + ")"),
+                _tokenStats.Total));
+            if (_tokenStats.ByModel.Count > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("Theo model:");
+                var models = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, TokenUsageBucket>>(_tokenStats.ByModel);
+                models.Sort((a, b) => b.Value.TotalTokens.CompareTo(a.Value.TotalTokens));
+                foreach (var kv in models) sb.AppendLine("  " + BucketLine(kv.Key, kv.Value));
+            }
+            sb.AppendLine();
+            sb.AppendLine("Context window hiện tại: " + _settings.ContextWindow.ToString("N0") +
+                " token — trần của MỘT lượt gọi API (prompt + output lượt đó), " +
+                "không phải trần tổng phiên. Agent nhiều bước gửi lại lịch sử mỗi " +
+                "bước nên tổng phiên vượt context nhiều lần là bình thường; " +
+                "% context chỉ tính theo lượt gọi gần nhất.");
+            if (last.EffectiveTotalTokens > 0)
+                sb.AppendLine("Lượt gần nhất: " + last.EffectiveTotalTokens.ToString("N0") +
+                    " / " + _settings.ContextWindow.ToString("N0") +
+                    " token = ~" + pct.ToString("0") + "% context.");
+            sb.AppendLine("Ngân sách lịch sử gửi mỗi lượt: tối đa ~" +
+                _settings.HistoryBudgetTokens.ToString("N0") + " token ước lượng " +
+                "(trần 60% context để tiết kiệm token; phần còn lại dự trữ " +
+                "output tối đa " + _settings.EffectiveMaxOutputTokens.ToString("N0") +
+                " + định nghĩa tool). Lịch sử vượt ngân sách sẽ tự nén/cắt phần cũ.");
+            sb.AppendLine();
+            sb.Append("Số liệu lấy từ usage gateway trả về (gồm chat/agent, gợi ý " +
+                "inline và ping kiểm tra kết nối). Lượt gateway không trả usage " +
+                "thì không đếm được. Thống kê chỉ lưu trên máy này.");
+
+            var dlg = new Window
+            {
+                Title = "VibeLor — Thống kê token",
+                Width = Math.Min(620, Math.Max(380, SystemParameters.WorkArea.Width - 40)),
+                Height = Math.Min(520, Math.Max(320, SystemParameters.WorkArea.Height - 40)),
+                MinWidth = 380,
+                MinHeight = 320,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen
+            };
+            var owner = Window.GetWindow(this);
+            if (owner != null)
+            {
+                dlg.Owner = owner;
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            Theme.ToolWindow(dlg);
+            var root = new DockPanel { Margin = new Thickness(14) };
+            var title = Theme.SectionTitle("Thống kê token đã tiêu");
+            DockPanel.SetDock(title, Dock.Top);
+            root.Children.Add(title);
+            var footer = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 10, 0, 0)
+            };
+            var resetBtn = Theme.Button("Đặt lại thống kê");
+            resetBtn.Click += (s2, e2) =>
+            {
+                if (MessageBox.Show("Xóa toàn bộ thống kê token đã lưu trên máy này?",
+                        "VibeLor — Thống kê token", MessageBoxButton.OKCancel,
+                        MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+                try { _tokenStats = _storage.ResetTokenStats(); } catch { }
+                UpdateTokenLabel();
+                dlg.Close();
+            };
+            var closeBtn = Theme.Button("Đóng", true);
+            closeBtn.IsCancel = true;
+            closeBtn.Margin = new Thickness(0);
+            footer.Children.Add(resetBtn);
+            footer.Children.Add(closeBtn);
+            closeBtn.Click += (s2, e2) => dlg.Close();
+            DockPanel.SetDock(footer, Dock.Bottom);
+            root.Children.Add(footer);
+            var box = Theme.SelectableText(12.5);
+            box.Document.Blocks.Add(new Paragraph(new Run(sb.ToString())));
+            var scroll = new ScrollViewer { Content = box, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+            root.Children.Add(scroll);
+            dlg.Content = root;
+            dlg.ShowDialog();
         }
 
         private void ScrollToEndIfPinned()

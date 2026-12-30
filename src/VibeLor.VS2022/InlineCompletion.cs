@@ -180,11 +180,12 @@ namespace VibeLor.VS2022
             CancelPending();
             var cts = new CancellationTokenSource();
             _cts = cts;
+            Agent agent = null;
             try
             {
                 var package = VibeLorPackage.Instance;
                 if (package == null || package.Settings == null) return;
-                var agent = new Agent(package.Settings, package.Host, new UiApprovalHandler());
+                agent = new Agent(package.Settings, package.Host, new UiApprovalHandler());
                 string completion = await Task.Run(async () =>
                     await agent.CompleteInlineAsync(prefix, suffix, language, cts.Token));
                 if (cts.IsCancellationRequested || _view.IsClosed || string.IsNullOrWhiteSpace(completion)) return;
@@ -196,6 +197,17 @@ namespace VibeLor.VS2022
             catch { /* gợi ý inline lỗi thì im lặng, không phá việc gõ code */ }
             finally
             {
+                // Inline đốt token thật: cộng vào thống kê bền vững kể cả khi
+                // gợi ý bị hủy/bỏ (gateway đã tính usage thì đã tiêu).
+                try
+                {
+                    var package = VibeLorPackage.Instance;
+                    if (agent != null && package != null && package.Storage != null &&
+                        package.Settings != null && agent.TotalUsage.EffectiveTotalTokens > 0)
+                        package.Storage.RecordTokenUsage(package.Settings.Model,
+                            agent.TotalUsage, true);
+                }
+                catch { }
                 if (_cts == cts) _cts = null;
                 cts.Dispose();
             }

@@ -101,6 +101,7 @@ namespace VibeLor.Core
                 // Chuẩn hóa số từ settings sửa tay/bản cũ: ContextWindow=0 làm
                 // TrimHistory xóa sạch lịch sử, MaxAgentSteps=0 chết ngay.
                 if (s.ContextWindow < 8000) s.ContextWindow = 250000;
+                if (s.ContextWindow > 2000000) s.ContextWindow = 2000000; // số sửa tay quá lớn làm tràn phép tính ngân sách
                 if (s.MaxOutputTokens < 256 || s.MaxOutputTokens > 65536) s.MaxOutputTokens = 16384;
                 if (s.MaxAgentSteps < 1 || s.MaxAgentSteps > 200) s.MaxAgentSteps = 40;
                 if (s.Temperature < 0 || s.Temperature > 2 || double.IsNaN(s.Temperature)) s.Temperature = 0.2;
@@ -125,6 +126,68 @@ namespace VibeLor.Core
                 }
                 catch { }
                 return new AiSettings { SkillsFolder = DefaultSkillsFolder };
+            }
+        }
+
+        // ---- Thống kê token đã tiêu (token-stats.json, không chứa secret) ----
+        // Lock tĩnh: package + tool window orphan có thể có 2 Storage cùng
+        // thư mục trong một tiến trình VS, ghi xen nhau không được mất số.
+        private static readonly object TokenStatsLock = new object();
+        private string TokenStatsPath { get { return Path.Combine(AppDir, "token-stats.json"); } }
+
+        public TokenStats LoadTokenStats()
+        {
+            lock (TokenStatsLock) return LoadTokenStatsUnlocked();
+        }
+
+        private TokenStats LoadTokenStatsUnlocked()
+        {
+            try
+            {
+                if (!File.Exists(TokenStatsPath)) return new TokenStats();
+                var stats = JObject.Parse(File.ReadAllText(TokenStatsPath)).ToObject<TokenStats>();
+                if (stats == null) return new TokenStats();
+                if (stats.Total == null) stats.Total = new TokenUsageBucket();
+                if (stats.ByDay == null) stats.ByDay = new System.Collections.Generic.Dictionary<string, TokenUsageBucket>();
+                if (stats.ByModel == null) stats.ByModel = new System.Collections.Generic.Dictionary<string, TokenUsageBucket>();
+                return stats;
+            }
+            catch
+            {
+                // File hỏng: giữ bản gốc cạnh đó để cứu tay, thống kê mới bắt
+                // đầu lại thay vì crash extension vì một file số liệu.
+                try
+                {
+                    string backup = TokenStatsPath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                    if (File.Exists(TokenStatsPath) && !File.Exists(backup)) File.Move(TokenStatsPath, backup);
+                }
+                catch { }
+                return new TokenStats();
+            }
+        }
+
+        /// <summary>Cộng một delta usage vào thống kê bền vững và trả bản mới
+        /// nhất. Đọc-lại-trong-lock mỗi lần để không ghi đè số instance khác
+        /// vừa cộng. Delta rỗng + không phải lượt mới thì không ghi file.</summary>
+        public TokenStats RecordTokenUsage(string model, UsageInfo delta, bool newRequest)
+        {
+            lock (TokenStatsLock)
+            {
+                var stats = LoadTokenStatsUnlocked();
+                if (delta == null || (delta.EffectiveTotalTokens <= 0 && !newRequest)) return stats;
+                stats.Add(model, delta, newRequest, DateTime.Now);
+                WriteAtomic(TokenStatsPath, JObject.FromObject(stats).ToString(Formatting.Indented));
+                return stats;
+            }
+        }
+
+        public TokenStats ResetTokenStats()
+        {
+            lock (TokenStatsLock)
+            {
+                var stats = new TokenStats { Since = DateTime.Now.ToString("yyyy-MM-dd") };
+                WriteAtomic(TokenStatsPath, JObject.FromObject(stats).ToString(Formatting.Indented));
+                return stats;
             }
         }
 

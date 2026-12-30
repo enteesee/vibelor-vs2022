@@ -24,6 +24,9 @@ namespace VibeLor.Core
         /// <summary>Usage của lượt gọi API gần nhất — đây mới là mức chiếm
         /// context window hiện tại để hiện % context trên UI.</summary>
         public UsageInfo LastUsage = new UsageInfo();
+        /// <summary>Số lượt gọi API trong phiên gateway có trả usage
+        /// (thống kê: trung bình token/lượt).</summary>
+        public long RequestsWithUsage;
         // Snapshot usage của request đang chạy đã tính vào TotalUsage: gateway
         // gửi usage nhiều chunk trong cùng một stream (số tích lũy của request
         // đó) thì chỉ tính phần chênh, không cộng trùng từng chunk.
@@ -42,6 +45,7 @@ namespace VibeLor.Core
             History.Clear();
             TotalUsage = new UsageInfo();
             LastUsage = new UsageInfo();
+            RequestsWithUsage = 0;
             _currentRequestUsage = null;
         }
 
@@ -53,22 +57,38 @@ namespace VibeLor.Core
         /// <summary>Ghi usage một chunk: cập nhật LastUsage (lượt gần nhất, để
         /// tính % context) và cộng vào TotalUsage (tổng phiên) đúng một lần
         /// cho mỗi request dù gateway gửi usage lặp nhiều chunk.</summary>
-        public void RecordUsage(UsageInfo usage)
+        /// <returns>Delta usage mới được cộng vào tổng phiên (để lưu thống
+        /// kê bền vững mà không cộng trùng); null nếu không có gì mới.</returns>
+        public UsageInfo RecordUsage(UsageInfo usage)
         {
-            if (usage == null) return;
+            if (usage == null) return null;
             var snapshot = usage.Clone();
             snapshot.PromptTokens = Math.Max(0, snapshot.PromptTokens);
             snapshot.CompletionTokens = Math.Max(0, snapshot.CompletionTokens);
+            snapshot.CachedTokens = Math.Max(0, Math.Min(snapshot.CachedTokens, snapshot.PromptTokens));
             snapshot.TotalTokens = snapshot.EffectiveTotalTokens;
             var prev = _currentRequestUsage;
-            TotalUsage.PromptTokens = Math.Max(0, TotalUsage.PromptTokens +
-                snapshot.PromptTokens - (prev != null ? prev.PromptTokens : 0));
-            TotalUsage.CompletionTokens = Math.Max(0, TotalUsage.CompletionTokens +
-                snapshot.CompletionTokens - (prev != null ? prev.CompletionTokens : 0));
-            TotalUsage.TotalTokens = Math.Max(0, TotalUsage.TotalTokens +
-                snapshot.TotalTokens - (prev != null ? prev.TotalTokens : 0));
+            if (prev == null) RequestsWithUsage++;
+            // Chỉ cộng phần TĂNG so với snapshot trước trong cùng request.
+            // Snapshot giảm (gateway gửi số không tích lũy / reset giữa
+            // stream) tuyệt đối không trừ ngược vào tổng phiên/thống kê —
+            // token đã tiêu không thể âm đi.
+            var delta = new UsageInfo
+            {
+                PromptTokens = Math.Max(0, snapshot.PromptTokens - (prev != null ? prev.PromptTokens : 0)),
+                CompletionTokens = Math.Max(0, snapshot.CompletionTokens - (prev != null ? prev.CompletionTokens : 0)),
+                TotalTokens = Math.Max(0, snapshot.TotalTokens - (prev != null ? prev.TotalTokens : 0)),
+                CachedTokens = Math.Max(0, snapshot.CachedTokens - (prev != null ? prev.CachedTokens : 0))
+            };
+            // Total của delta phải nhất quán vào+ra khi gateway chỉ tăng một phía.
+            delta.TotalTokens = delta.EffectiveTotalTokens;
+            TotalUsage.PromptTokens += delta.PromptTokens;
+            TotalUsage.CompletionTokens += delta.CompletionTokens;
+            TotalUsage.TotalTokens += delta.TotalTokens;
+            TotalUsage.CachedTokens += delta.CachedTokens;
             _currentRequestUsage = snapshot;
             LastUsage = snapshot.Clone();
+            return delta;
         }
 
         public async Task RunAsync(string userTask, Action<AgentEvent> onEvent, CancellationToken ct)
@@ -105,6 +125,7 @@ namespace VibeLor.Core
             }
 
             int continuations = 0; // tự nối tiếp khi chạm token đầu ra / trả lời rỗng
+            bool warnedContext = false; // cảnh báo >85% context 1 lần/lượt user, không spam mỗi bước/chunk
             for (int step = 0; step < _s.MaxAgentSteps; step++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -116,7 +137,7 @@ namespace VibeLor.Core
                 try
                 {
                 await _api.StreamChatAsync(History, _s.NativeToolCalling ? toolDefs : null,
-                    _s.MaxOutputTokens, chunk =>
+                    _s.EffectiveMaxOutputTokens, chunk =>
                     {
                         if (!string.IsNullOrEmpty(chunk.Notice))
                             onEvent(new AgentEvent { Kind = "system", Text = chunk.Notice });
@@ -134,15 +155,23 @@ namespace VibeLor.Core
                         if (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0) calls = chunk.ToolCalls;
                         if (chunk.Usage != null)
                         {
-                            RecordUsage(chunk.Usage);
-                            onEvent(new AgentEvent { Kind = "usage", Usage = chunk.Usage });
+                            bool newRequest = _currentRequestUsage == null;
+                            var delta = RecordUsage(chunk.Usage);
+                            onEvent(new AgentEvent { Kind = "usage", Usage = chunk.Usage,
+                                UsageDelta = delta, UsageIsNewRequest = newRequest });
                             // Cảnh báo theo lượt gọi gần nhất (mức chiếm context
-                            // thật), không theo tổng cộng dồn cả phiên.
-                            if (_s.ContextWindow > 0 && LastUsage.ContextPercent(_s.ContextWindow) > 85)
+                            // thật), không theo tổng cộng dồn cả phiên; chỉ 1
+                            // lần cho mỗi lượt user dù nhiều bước/chunk usage.
+                            if (!warnedContext && _s.ContextWindow > 0 &&
+                                LastUsage.ContextPercent(_s.ContextWindow) > 85)
+                            {
+                                warnedContext = true;
                                 onEvent(new AgentEvent { Kind = "system", Text =
-                                    "Ngữ cảnh lượt gần nhất đã dùng " + LastUsage.EffectiveTotalTokens + "/" + _s.ContextWindow +
+                                    "Ngữ cảnh lượt gần nhất đã dùng " + LastUsage.EffectiveTotalTokens.ToString("N0") +
+                                    "/" + _s.ContextWindow.ToString("N0") +
                                     " token (~" + LastUsage.ContextPercent(_s.ContextWindow).ToString("0") +
                                     "% context). Lịch sử cũ sẽ tự nén/cắt; nếu model bắt đầu quên, bấm Chat mới." });
+                            }
                         }
                         if (chunk.FinishReason != null) finish = chunk.FinishReason;
                     }, ct).ConfigureAwait(false);
@@ -190,7 +219,7 @@ namespace VibeLor.Core
                         // Chạm token đầu ra: tự nối tiếp tối đa 2 lần, không chết giữa câu
                         continuations++;
                         onEvent(new AgentEvent { Kind = "system", Text =
-                            "Model chạm giới hạn token đầu ra (" + _s.MaxOutputTokens +
+                            "Model chạm giới hạn token đầu ra (" + _s.EffectiveMaxOutputTokens +
                             "). Đang tự nối tiếp lần " + continuations + "/2 từ đúng chỗ bị cắt…" });
                         History.Add(new ChatMessage("user",
                             "Câu trả lời trên bị cắt vì chạm giới hạn token đầu ra. Tiếp tục đúng chỗ bị cắt, " +
@@ -367,12 +396,28 @@ namespace VibeLor.Core
                         "\n…(kết quả tool cũ đã nén để tiết kiệm token)…\n" +
                         m.Content.Substring(m.Content.Length - 1000);
             }
-            // Ngân sách lịch sử = context - dự trữ đầu ra - dự trữ tool/system.
-            // Trần 60% context để mỗi bước không gửi lại quá nhiều token vô ích.
-            int budget = Math.Min((int)(_s.ContextWindow * 0.6),
-                Math.Max(8000, _s.ContextWindow - _s.MaxOutputTokens - 8000));
+            // Ngân sách lịch sử xem AiSettings.HistoryBudgetTokens (context
+            // 250.000 -> 150.000; phần còn lại dự trữ output + định nghĩa
+            // tool). Ước lượng ký tự/3.2 chỉ là xấp xỉ — số thật gateway
+            // trả trong usage mới là chuẩn cho % context/thống kê.
+            int budget = _s.HistoryBudgetTokens;
             int total = 0;
             foreach (var m in History) total += EstimateMessage(m);
+            // Còn vượt ngân sách mà không xóa thêm được (tin gần nhất quá
+            // dài): nén kết quả tool kể cả tin mới, giữ đầu+cuối, thay vì
+            // gửi nguyên khối vượt context lên gateway.
+            for (int i = 1; total > budget && i < History.Count; i++)
+            {
+                var m = History[i];
+                if (m.Role == "tool" && m.Content != null && m.Content.Length > 1200)
+                {
+                    total -= EstimateMessage(m);
+                    m.Content = m.Content.Substring(0, 600) +
+                        "\n…(kết quả tool đã nén để vừa ngân sách context)…\n" +
+                        m.Content.Substring(m.Content.Length - 400);
+                    total += EstimateMessage(m);
+                }
+            }
             while (total > budget && History.Count > 4)
             {
                 // Xóa cặp cũ nhất sau system, giữ cấu trúc tool-call hợp lệ tương đối
@@ -454,7 +499,13 @@ namespace VibeLor.Core
                     "\n<CURSOR>\nCode sau con trỏ:\n" + ToolExecutor.Truncate(suffix, 2000))
             };
             var sb = new StringBuilder();
-            await _api.StreamChatAsync(msgs, null, 512, chunk => { if (chunk.Text != null) sb.Append(chunk.Text); }, ct).ConfigureAwait(false);
+            BeginUsageRequest();
+            await _api.StreamChatAsync(msgs, null, 512, chunk =>
+            {
+                if (chunk.Text != null) sb.Append(chunk.Text);
+                // Inline cũng đốt token thật: ghi usage để thống kê không thiếu.
+                if (chunk.Usage != null) RecordUsage(chunk.Usage);
+            }, ct).ConfigureAwait(false);
             string result = sb.ToString().Trim('\r', '\n');
             if (result.StartsWith("```"))
             {

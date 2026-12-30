@@ -255,6 +255,20 @@ jobs:
           if ($agent -notmatch 'RecordUsage\(chunk\.Usage\)' -or $agent -notmatch 'BeginUsageRequest\(\)') {
             throw "Agent.cs mat RecordUsage/BeginUsageRequest (tach tong phien va luot gan nhat)"
           }
+          # Thong ke token ben vung (1.2.28): delta khong cong trung, luu
+          # token-stats.json, nhan token bam mo thong ke. Mat mot trong cac
+          # moc nay la thong ke lai chi con tong phien trong RAM.
+          $storage = Get-Content src/VibeLor.Core/Storage.cs -Raw
+          if ($storage -notmatch 'RecordTokenUsage' -or $storage -notmatch 'token-stats\.json') {
+            throw "Storage.cs mat thong ke token ben vung (RecordTokenUsage/token-stats.json)"
+          }
+          if ($chat -notmatch 'ShowTokenStats' -or $chat -notmatch 'UsageDelta') {
+            throw "ChatControl.cs mat hop thong ke token / cong delta usage"
+          }
+          $models = Get-Content src/VibeLor.Core/Models.cs -Raw
+          if ($models -notmatch 'HistoryBudgetTokens' -or $models -notmatch 'class TokenStats') {
+            throw "Models.cs mat HistoryBudgetTokens/TokenStats (logic context/token)"
+          }
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/v', ''
             if ($tag -ne $mv) { throw "Tag v$tag lệch version manifest $mv — không release bản ghi sai version" }

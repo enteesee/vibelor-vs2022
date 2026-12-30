@@ -104,7 +104,39 @@ namespace VibeLor.Core
         public string Model = "qwen3.8-flash";
         public string ReasoningEffort = "medium"; // low|medium|high|"" (không gửi)
         public int MaxOutputTokens = 16384;
+        // Context window của MỘT lượt gọi API (prompt + output của lượt đó),
+        // KHÔNG phải trần tổng token cả phiên: agent nhiều bước gửi lại lịch
+        // sử mỗi bước nên tổng phiên vượt số này nhiều lần là bình thường.
         public int ContextWindow = 250000;
+
+        /// <summary>Max output hiệu dụng: không bao giờ chiếm quá nửa context
+        /// window. Cài đặt tay MaxOutput >= ContextWindow (vd context 8.000,
+        /// output 65.536) trước đây gửi thẳng lên gateway -> prompt+output
+        /// chắc chắn tràn context, gateway lỗi/cắt cụt khó hiểu.</summary>
+        public int EffectiveMaxOutputTokens
+        {
+            get
+            {
+                int cw = Math.Max(8000, ContextWindow);
+                return Math.Max(256, Math.Min(MaxOutputTokens, cw / 2));
+            }
+        }
+
+        /// <summary>Ngân sách token lịch sử gửi mỗi lượt (ước lượng): trần 60%
+        /// context để tiết kiệm token (mỗi bước gửi lại toàn bộ lịch sử),
+        /// đồng thời chừa dự trữ output hiệu dụng + 8.000 cho định nghĩa tool
+        /// (không nằm trong History nên không được ước lượng ở TrimHistory).
+        /// Context 250.000 + output 16.384 -> ngân sách lịch sử 150.000,
+        /// không phải 250.000: phần còn lại là dự trữ, không phải bị mất.</summary>
+        public int HistoryBudgetTokens
+        {
+            get
+            {
+                int cw = Math.Max(8000, ContextWindow);
+                int reserve = cw - EffectiveMaxOutputTokens - 8000;
+                return Math.Max(2000, Math.Min((int)(cw * 0.6), reserve));
+            }
+        }
         // Chống AI chết đột ngột: chờ header quá lâu / stream im lặng quá lâu thì báo rõ
         // giai đoạn + đã nhận được gì, thay vì treo tới timeout tổng rồi tắt không lời.
         public int FirstByteTimeoutSeconds = 120;
@@ -312,6 +344,9 @@ namespace VibeLor.Core
         public int PromptTokens;
         public int CompletionTokens;
         public int TotalTokens;
+        /// <summary>Token prompt ăn cache của gateway (tập con của
+        /// PromptTokens, không cộng thêm vào tổng) — thống kê chi phí.</summary>
+        public int CachedTokens;
 
         /// <summary>Tổng token hiệu dụng: gateway thiếu total_tokens (0) thì
         /// cộng vào+ra; total nhỏ hơn vào+ra (số liệu lệch) thì lấy vào+ra.</summary>
@@ -340,8 +375,100 @@ namespace VibeLor.Core
             {
                 PromptTokens = PromptTokens,
                 CompletionTokens = CompletionTokens,
-                TotalTokens = TotalTokens
+                TotalTokens = TotalTokens,
+                CachedTokens = CachedTokens
             };
+        }
+    }
+
+    /// <summary>Một ô thống kê token đã tiêu (tổng / theo ngày / theo model).
+    /// Dùng long: tổng mọi thời gian vượt int sau vài nghìn lượt agent.</summary>
+    public class TokenUsageBucket
+    {
+        public long PromptTokens;
+        public long CompletionTokens;
+        public long TotalTokens;
+        public long CachedTokens;
+        public long Requests; // số lượt gọi API gateway có trả usage
+
+        public void Add(UsageInfo delta, bool newRequest)
+        {
+            if (delta == null) return;
+            PromptTokens += Math.Max(0, delta.PromptTokens);
+            CompletionTokens += Math.Max(0, delta.CompletionTokens);
+            TotalTokens += Math.Max(0, delta.EffectiveTotalTokens);
+            CachedTokens += Math.Max(0, delta.CachedTokens);
+            if (newRequest) Requests++;
+        }
+
+        public TokenUsageBucket Clone()
+        {
+            return new TokenUsageBucket
+            {
+                PromptTokens = PromptTokens, CompletionTokens = CompletionTokens,
+                TotalTokens = TotalTokens, CachedTokens = CachedTokens,
+                Requests = Requests
+            };
+        }
+    }
+
+    /// <summary>Thống kê token đã tiêu tốn, lưu bền local (Storage ghi
+    /// token-stats.json): tổng mọi thời gian + theo ngày (giữ 90 ngày gần
+    /// nhất) + theo model. Chỉ cộng DELTA usage gateway trả về (Agent đã
+    /// khử trùng chunk snapshot), nên không cộng trùng. Lượt gateway không
+    /// trả usage / lỗi trước khi có usage thì không đếm được — thống kê là
+    /// số gateway xác nhận, không phải ước lượng.</summary>
+    public class TokenStats
+    {
+        public string Since = ""; // ngày bắt đầu thống kê yyyy-MM-dd
+        public TokenUsageBucket Total = new TokenUsageBucket();
+        public Dictionary<string, TokenUsageBucket> ByDay = new Dictionary<string, TokenUsageBucket>();
+        public Dictionary<string, TokenUsageBucket> ByModel = new Dictionary<string, TokenUsageBucket>();
+
+        public void Add(string model, UsageInfo delta, bool newRequest, DateTime now)
+        {
+            if (delta == null) return;
+            if (Total == null) Total = new TokenUsageBucket();
+            if (ByDay == null) ByDay = new Dictionary<string, TokenUsageBucket>();
+            if (ByModel == null) ByModel = new Dictionary<string, TokenUsageBucket>();
+            string day = now.ToString("yyyy-MM-dd");
+            if (string.IsNullOrEmpty(Since)) Since = day;
+            Total.Add(delta, newRequest);
+            TokenUsageBucket b;
+            if (!ByDay.TryGetValue(day, out b) || b == null) { b = new TokenUsageBucket(); ByDay[day] = b; }
+            b.Add(delta, newRequest);
+            string key = string.IsNullOrWhiteSpace(model) ? "(không rõ model)" : model.Trim();
+            if (!ByModel.TryGetValue(key, out b) || b == null) { b = new TokenUsageBucket(); ByModel[key] = b; }
+            b.Add(delta, newRequest);
+            // Giữ 90 ngày gần nhất cho file gọn; tổng mọi thời gian không đổi.
+            string cutoff = now.Date.AddDays(-90).ToString("yyyy-MM-dd");
+            var old = new List<string>();
+            foreach (var k in ByDay.Keys) if (string.CompareOrdinal(k, cutoff) < 0) old.Add(k);
+            foreach (var k in old) ByDay.Remove(k);
+        }
+
+        public TokenUsageBucket Day(DateTime day)
+        {
+            TokenUsageBucket b;
+            if (ByDay != null && ByDay.TryGetValue(day.ToString("yyyy-MM-dd"), out b) && b != null)
+                return b;
+            return new TokenUsageBucket();
+        }
+
+        /// <summary>Tổng N ngày gần nhất tính cả hôm nay (theo ByDay còn giữ).</summary>
+        public TokenUsageBucket LastDays(int days, DateTime now)
+        {
+            var sum = new TokenUsageBucket();
+            for (int i = 0; i < days; i++)
+            {
+                var b = Day(now.Date.AddDays(-i));
+                sum.PromptTokens += b.PromptTokens;
+                sum.CompletionTokens += b.CompletionTokens;
+                sum.TotalTokens += b.TotalTokens;
+                sum.CachedTokens += b.CachedTokens;
+                sum.Requests += b.Requests;
+            }
+            return sum;
         }
     }
 
@@ -352,6 +479,10 @@ namespace VibeLor.Core
         public ToolCall Call;
         public ToolResult Result;
         public UsageInfo Usage;
+        /// <summary>Phần usage MỚI của chunk này (đã khử trùng snapshot tích
+        /// lũy trong cùng request) — nơi lưu thống kê chỉ cộng delta này.</summary>
+        public UsageInfo UsageDelta;
+        public bool UsageIsNewRequest;
     }
 
     public interface IApprovalHandler

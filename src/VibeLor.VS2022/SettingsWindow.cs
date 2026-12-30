@@ -884,7 +884,7 @@ namespace VibeLor.VS2022
             if (int.TryParse(_maxTokens.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
                 draft.MaxOutputTokens = Math.Max(256, Math.Min(65536, n));
             if (int.TryParse(_context.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
-                draft.ContextWindow = Math.Max(8000, n);
+                draft.ContextWindow = Math.Max(8000, Math.Min(2000000, n));
             double d;
             string tempText = (_temperature.Text ?? "").Trim().Replace(',', '.');
             if (double.TryParse(tempText, NumberStyles.Float, CultureInfo.InvariantCulture, out d))
@@ -953,8 +953,8 @@ namespace VibeLor.VS2022
             int n; double d;
             if (!int.TryParse(_maxTokens.Text.Trim(), out n) || n < 256 || n > 65536)
             { error = "Lỗi: Max output tokens phải là số 256–65536."; return false; }
-            if (!int.TryParse(_context.Text.Trim(), out n) || n < 8000)
-            { error = "Lỗi: Context window phải là số ≥ 8000."; return false; }
+            if (!int.TryParse(_context.Text.Trim(), out n) || n < 8000 || n > 2000000)
+            { error = "Lỗi: Context window phải là số 8000–2000000 (trần một lượt gọi, không phải tổng phiên)."; return false; }
             if (!double.TryParse((_temperature.Text ?? "").Trim().Replace(',', '.'),
                     NumberStyles.Float, CultureInfo.InvariantCulture, out d) || d < 0 || d > 2)
             { error = "Lỗi: Temperature phải là số 0–2."; return false; }
@@ -1011,6 +1011,13 @@ namespace VibeLor.VS2022
             {
                 var client = new ApiClient(draft);
                 string result = await client.TestConnectionAsync(cts.Token);
+                // Ping chat (khi /models bị chặn) cũng đốt token: cộng thống kê.
+                try
+                {
+                    if (client.LastUsage != null && client.LastUsage.EffectiveTotalTokens > 0)
+                        _storage.RecordTokenUsage(draft.Model, client.LastUsage, true);
+                }
+                catch { }
                 if (!cts.IsCancellationRequested)
                 {
                     _testedResolvedBaseUrl = draft.ResolvedBaseUrl;

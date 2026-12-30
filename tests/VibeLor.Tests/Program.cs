@@ -754,6 +754,57 @@ class Program
             Check("usage-reset-clears-total-and-last", usageAgent.TotalUsage.EffectiveTotalTokens == 0 &&
                 usageAgent.LastUsage.EffectiveTotalTokens == 0);
 
+            // Snapshot giảm giữa stream không trừ ngược tổng phiên; delta chỉ phần tăng.
+            var deltaAgent = new Agent(new AiSettings(), new FakeHost { WorkspaceRoot = root }, null);
+            deltaAgent.BeginUsageRequest();
+            var d1 = deltaAgent.RecordUsage(new UsageInfo { PromptTokens = 1000, CompletionTokens = 100, TotalTokens = 1100, CachedTokens = 400 });
+            var d2 = deltaAgent.RecordUsage(new UsageInfo { PromptTokens = 900, CompletionTokens = 50, TotalTokens = 950, CachedTokens = 300 });
+            Check("usage-snapshot-decrease-no-subtract",
+                d1.EffectiveTotalTokens == 1100 && d2.EffectiveTotalTokens == 0 &&
+                deltaAgent.TotalUsage.EffectiveTotalTokens == 1100 &&
+                deltaAgent.TotalUsage.CachedTokens == 400 &&
+                deltaAgent.RequestsWithUsage == 1,
+                "total=" + deltaAgent.TotalUsage.EffectiveTotalTokens);
+            // ParseUsage: input/output_tokens + cached trong details, số âm/float clamp.
+            var parsedUsage = ApiClient.ParseUsage(Newtonsoft.Json.Linq.JObject.Parse(
+                "{\"input_tokens\":2000,\"output_tokens\":300,\"input_tokens_details\":{\"cached_tokens\":1500}}"));
+            Check("usage-parse-input-output-cached",
+                parsedUsage.PromptTokens == 2000 && parsedUsage.CompletionTokens == 300 &&
+                parsedUsage.EffectiveTotalTokens == 2300 && parsedUsage.CachedTokens == 1500);
+            var parsedNeg = ApiClient.ParseUsage(Newtonsoft.Json.Linq.JObject.Parse(
+                "{\"prompt_tokens\":-5,\"completion_tokens\":10.9}"));
+            Check("usage-parse-negative-clamped",
+                parsedNeg.PromptTokens == 0 && parsedNeg.CompletionTokens == 10);
+            // Ngân sách lịch sử: 250k -> 150k (60%); max output quá lớn bị kẹp nửa context.
+            var budgetSettings = new AiSettings { ContextWindow = 250000, MaxOutputTokens = 16384 };
+            Check("history-budget-250k-is-150k",
+                budgetSettings.HistoryBudgetTokens == 150000 &&
+                budgetSettings.EffectiveMaxOutputTokens == 16384,
+                "budget=" + budgetSettings.HistoryBudgetTokens);
+            var smallCtx = new AiSettings { ContextWindow = 8000, MaxOutputTokens = 65536 };
+            Check("effective-max-output-clamped-half-context",
+                smallCtx.EffectiveMaxOutputTokens == 4000 && smallCtx.HistoryBudgetTokens >= 2000,
+                "eff=" + smallCtx.EffectiveMaxOutputTokens + " budget=" + smallCtx.HistoryBudgetTokens);
+            // Thống kê bền vững: cộng delta theo ngày/model, đọc lại từ đĩa, reset.
+            string statsDir = Path.Combine(Path.GetTempPath(), "vibelor-stats-" + Guid.NewGuid().ToString("N"));
+            var statsStorage = new Storage(statsDir);
+            statsStorage.RecordTokenUsage("qwen-test",
+                new UsageInfo { PromptTokens = 1000, CompletionTokens = 200, TotalTokens = 1200, CachedTokens = 500 }, true);
+            var stats2 = statsStorage.RecordTokenUsage("qwen-test",
+                new UsageInfo { PromptTokens = 0, CompletionTokens = 100, TotalTokens = 100 }, false);
+            var statsReloaded = new Storage(statsDir).LoadTokenStats();
+            Check("token-stats-persist-day-model",
+                stats2.Total.TotalTokens == 1300 && stats2.Total.Requests == 1 &&
+                statsReloaded.Total.PromptTokens == 1000 &&
+                statsReloaded.Total.CachedTokens == 500 &&
+                statsReloaded.Day(DateTime.Now).TotalTokens == 1300 &&
+                statsReloaded.LastDays(7, DateTime.Now).TotalTokens == 1300 &&
+                statsReloaded.ByModel["qwen-test"].TotalTokens == 1300,
+                "total=" + statsReloaded.Total.TotalTokens);
+            var statsReset = statsStorage.ResetTokenStats();
+            Check("token-stats-reset", statsReset.Total.TotalTokens == 0 &&
+                new Storage(statsDir).LoadTokenStats().Total.TotalTokens == 0);
+
             // ---- Full git qua duyệt: repo tạm + remote bare thật ----
             string gitRoot = Path.Combine(Path.GetTempPath(), "vibelor-git-" + Guid.NewGuid().ToString("N"));
             string repoA = Path.Combine(gitRoot, "repoA");

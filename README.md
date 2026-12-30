@@ -6,7 +6,7 @@ Không cần nâng cấp Visual Studio 2026. Không cần chuyển sang VS Code.
 
 > **VibeLor sinh ra cho trường hợp này:** bạn bị khóa ở Visual Studio 2022, phải dùng gateway/model nội bộ vì riêng tư hoặc chi phí, model có thể yếu (Qwen Flash) và token phải tiết kiệm — nhưng vẫn muốn agent tự đọc project, sửa nhiều file, build/test, tự sửa lỗi, với duyệt diff rõ ràng trước mọi thay đổi.
 
-Phiên bản hiện tại: **1.2.27** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
+Phiên bản hiện tại: **1.2.28** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
 
 ---
 
@@ -85,7 +85,7 @@ Phiên bản hiện tại: **1.2.27** · Giấy phép: **MIT** · Nền tảng: 
 - **@file / @folder**, tự nhận file đang mở + đoạn code đang chọn + tên solution làm ngữ cảnh.
 - **Chuột phải đoạn code đang chọn** chỉ hiện 1 dòng **VibeLor**, hover xổ submenu: Giải thích / **Viết chú thích** / Sửa lỗi / Refactor / Viết test / Gợi ý code, kèm Mở VibeLor / Cài đặt / Chat mới. Menu **Tools** cũng gom 1 dòng tương tự.
 - **Lệnh tắt:** `/fix`, `/test`, `/review`, `/explain`, `/comment`.
-- **Lịch sử chat** lưu local, mở lại phiên cũ; **đếm token** vào/ra + % context window.
+- **Lịch sử chat** lưu local, mở lại phiên cũ; **thống kê token đã tiêu** (phiên/hôm nay/7–30 ngày/tổng/theo model, bấm nhãn token ở thanh trạng thái) + % context window theo lượt gần nhất.
 - **Gợi ý code inline kiểu Copilot:** ghost text, `Tab` nhận, `Esc` bỏ (mặc định tắt vì tốn token; gọi tay `Ctrl+Alt+Shift+Space`).
 
 ### Agent tự làm việc bằng tool
@@ -122,7 +122,8 @@ Nút **Git** trên header mở panel bấm trực tiếp, và AI gọi được 
 - Timeout chờ phản hồi + timeout im lặng stream (chỉnh trong Cài đặt), phân biệt bạn bấm Dừng với timeout.
 - Lỗi tạm thời 429/5xx/mạng khi chưa nhận chữ nào: tự thử lại 1 lần và báo rõ. Chạm trần token đầu ra: tự nối tiếp tối đa 2 lần. Trả lời rỗng: tự hỏi lại 1 lần. Lỗi giữa chừng giữ nguyên nội dung đã nhận.
 - Kết quả tool cũ tự nén, output tool có trần cắt giữa giữ phần lỗi, ngân sách lịch sử trừ dự trữ đầu ra, cảnh báo khi ngữ cảnh >85%.
-- Thanh trạng thái hiện **Token phiên** (tổng cộng dồn mọi bước) và **% context theo lượt gọi gần nhất** — tổng phiên vượt 100% context là bình thường vì mỗi bước agent gửi lại lịch sử; % context mới là mức chiếm cửa sổ ngữ cảnh thật.
+- Thanh trạng thái hiện **token phiên · hôm nay · % context theo lượt gọi gần nhất**; bấm vào nhãn token mở **thống kê đầy đủ** (vào/ra/cache, số lượt gọi, trung bình/lượt, theo model, đặt lại được), lưu bền local kể cả chat mới/khởi động lại, gồm cả gợi ý inline và ping kiểm tra kết nối. Số liệu lấy từ usage gateway trả về; lượt gateway không trả usage thì không đếm được.
+- **Context window (mặc định 250.000) là trần của MỘT lượt gọi API**, không phải trần tổng phiên: agent nhiều bước gửi lại lịch sử mỗi bước nên tổng phiên vượt 100% context là bình thường, % context chỉ tính theo lượt gần nhất. Ngân sách lịch sử gửi mỗi lượt tối đa ~60% context (250.000 → ~150.000 token ước lượng), phần còn lại dự trữ output + định nghĩa tool; lịch sử vượt ngân sách tự nén/cắt phần cũ.
 
 ---
 
@@ -183,7 +184,7 @@ Nguồn đối chiếu: [Microsoft Learn — model/BYOK trong Visual Studio](htt
 | Model | `qwen3.8-flash` | Chọn từ list gateway (nút **Chọn ▾** hoặc dropdown ở composer) hoặc gõ tay |
 | Reasoning effort | `medium` | `low` / `medium` / `high` / không gửi |
 | Max output tokens | 16384 | Trần token trả lời mỗi lượt |
-| Context window | 250000 | Dùng để cắt lịch sử, tránh tràn context |
+| Context window | 250000 | Trần một lượt gọi API; ngân sách lịch sử ~60% (150000), còn lại dự trữ output + tool |
 | Temperature | 0.2 | Thấp = ổn định, hợp viết code |
 | Số bước agent tối đa | 40 | Chạm trần thì dừng và báo, nhắn "tiếp tục" |
 | Native tool-calling | Bật | Tắt nếu gateway/model không hỗ trợ tools (tự fallback JSON) |
@@ -262,7 +263,7 @@ scripts/build.ps1      Build trên Windows/VS2022
 dotnet run --project tests\VibeLor.Tests -c Release
 ```
 
-180 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
+187 test lõi: chuẩn hóa URL/candidate fallback/scrub secret, diff, file tool + chặn thoát workspace, terminal, undo/checkpoint, duyệt từ chối, parse tool-call, chọn skill Core + tối đa 1 specialist, rule bật/tắt, queue, full git thật trên repo tạm + remote bare (pull mới nhất/merge/push/conflict + abort, nguy hiểm luôn hỏi, Plan chỉ đọc), chọn/copy từng đoạn chat, % context theo lượt gọi gần nhất (không theo tổng phiên), `@file`/`@folder`, lưu key không dạng rõ, session.
 
 ---
 

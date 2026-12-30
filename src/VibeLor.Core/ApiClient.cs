@@ -40,6 +40,9 @@ namespace VibeLor.Core
         private readonly AiSettings _s;
         private readonly HttpMessageHandler _handler; // chỉ để test mock; null = handler thật
         public string ResolvedBaseUrl { get; private set; }
+        /// <summary>Usage snapshot cuối của lượt StreamChat gần nhất qua
+        /// client này (vd ping kiểm tra kết nối) để nơi gọi cộng thống kê.</summary>
+        public UsageInfo LastUsage { get; private set; }
 
         public ApiClient(AiSettings settings) : this(settings, null) { }
 
@@ -421,6 +424,7 @@ namespace VibeLor.Core
                 if (!string.IsNullOrEmpty(chunk.Text) || !string.IsNullOrEmpty(chunk.Reasoning) ||
                     chunk.Usage != null || chunk.FinishReason != null ||
                     (chunk.ToolCalls != null && chunk.ToolCalls.Count > 0)) emitted = true;
+                if (chunk.Usage != null) LastUsage = chunk.Usage.Clone();
                 onChunk(chunk);
             };
             using (var client = CreateClient())
@@ -725,18 +729,45 @@ namespace VibeLor.Core
                 throw new Exception(HttpError(200, ScrubSecrets(json.ToString(Formatting.None))));
         }
 
+        /// <summary>Đọc usage mọi kiểu gateway: prompt/completion_tokens
+        /// (OpenAI chat), input/output_tokens (Responses/một số gateway),
+        /// cached_tokens trong prompt_tokens_details hoặc trực tiếp. Số âm/
+        /// float/quá lớn đều clamp, không để cast (int?) ném giữa stream.</summary>
+        public static UsageInfo ParseUsage(JToken usage)
+        {
+            if (usage == null || usage.Type != JTokenType.Object) return null;
+            int prompt = UsageInt(usage["prompt_tokens"] ?? usage["input_tokens"]);
+            int completion = UsageInt(usage["completion_tokens"] ?? usage["output_tokens"]);
+            int cached = UsageInt(usage["cached_tokens"]);
+            var details = usage["prompt_tokens_details"] ?? usage["input_tokens_details"];
+            if (cached == 0 && details != null && details.Type == JTokenType.Object)
+                cached = UsageInt(details["cached_tokens"]);
+            return new UsageInfo
+            {
+                PromptTokens = prompt,
+                CompletionTokens = completion,
+                TotalTokens = UsageInt(usage["total_tokens"]),
+                CachedTokens = Math.Min(cached, prompt)
+            };
+        }
+
+        private static int UsageInt(JToken token)
+        {
+            if (token == null) return 0;
+            try
+            {
+                double v = token.Value<double>();
+                if (double.IsNaN(v) || v <= 0) return 0;
+                return v >= int.MaxValue ? int.MaxValue : (int)v;
+            }
+            catch { return 0; }
+        }
+
         private void EmitDelta(JObject json, Dictionary<int, ToolCall> toolAcc, Action<StreamChunk> onChunk)
         {
             ThrowIfErrorObject(json);
             var chunk = new StreamChunk();
-            var usage = json["usage"];
-            if (usage != null && usage.Type == JTokenType.Object)
-                chunk.Usage = new UsageInfo
-                {
-                    PromptTokens = (int?)usage["prompt_tokens"] ?? 0,
-                    CompletionTokens = (int?)usage["completion_tokens"] ?? 0,
-                    TotalTokens = (int?)usage["total_tokens"] ?? 0
-                };
+            chunk.Usage = ParseUsage(json["usage"]);
             var choices = json["choices"] as JArray;
             if (choices != null && choices.Count > 0)
             {
@@ -795,14 +826,7 @@ namespace VibeLor.Core
             catch { throw new Exception("Gateway trả JSON hỏng: " + ScrubSecrets(TruncateBody(body))); }
             ThrowIfErrorObject(json);
             var chunk = new StreamChunk();
-            var usage = json["usage"];
-            if (usage != null)
-                chunk.Usage = new UsageInfo
-                {
-                    PromptTokens = (int?)usage["prompt_tokens"] ?? 0,
-                    CompletionTokens = (int?)usage["completion_tokens"] ?? 0,
-                    TotalTokens = (int?)usage["total_tokens"] ?? 0
-                };
+            chunk.Usage = ParseUsage(json["usage"]);
             var choices = json["choices"] as JArray;
             if (choices != null && choices.Count > 0)
             {
