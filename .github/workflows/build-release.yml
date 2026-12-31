@@ -289,6 +289,17 @@ jobs:
           if ($settingsUi -notmatch '_sendImages') {
             throw "SettingsWindow.cs mat tick gui anh vision (_sendImages)"
           }
+          # Nut icon sao chep code block (1.2.30): nut nam trong
+          # BlockUIContainer cua RichTextBox chon chu — IsDocumentEnabled
+          # mac dinh false thi WPF ep nut disabled, nhin thay ma bam
+          # khong an (loi that toi 1.2.29). Mat moc nay la nut copy chet.
+          # Mau co dau bang/gia tri cu the, comment khong tu giet guard.
+          if ($theme -notmatch 'IsDocumentEnabled = true') {
+            throw "Theme.cs mat IsDocumentEnabled = true — nut sao chep trong code block se bi WPF ep disabled, bam khong an"
+          }
+          if ($theme -notmatch 'TryCopyText\(string' -or $chat -notmatch 'Theme\.TryCopyText\(codeCopy\)') {
+            throw "Mat TryCopyText (chep clipboard co thu lai + bao loi) — nut copy lai im lang khi clipboard ban"
+          }
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/v', ''
             if ($tag -ne $mv) { throw "Tag v$tag lệch version manifest $mv — không release bản ghi sai version" }

@@ -197,6 +197,14 @@ namespace VibeLor.VS2022
             var box = new RichTextBox
             {
                 IsReadOnly = true,
+                // BẮT BUỘC true: mặc định false thì WPF ép IsEnabled=false cho
+                // MỌI control nhúng trong document (BlockUIContainer) — nút
+                // icon sao chép ở header code block nhìn thấy mà bấm không
+                // ăn, hộp code lồng trong cũng bị khóa chọn/cuộn (lỗi thật
+                // tới 1.2.29, user yêu cầu chắc chắn nút copy dùng được
+                // 31/12/2026). IsReadOnly vẫn giữ nên chữ không sửa được,
+                // chỉ control nhúng mới bấm được. CI guard chặn tái phát.
+                IsDocumentEnabled = true,
                 IsReadOnlyCaretVisible = false,
                 IsTabStop = false,
                 FocusVisualStyle = null,
@@ -1025,6 +1033,31 @@ namespace VibeLor.VS2022
             }
         }
 
+        /// <summary>Chép text vào clipboard, thử lại vài lần khi clipboard
+        /// đang bị tiến trình khác giữ (Windows hay khóa chớp nhoáng —
+        /// chép một phát rồi nuốt exception là user bấm copy mà không có
+        /// gì xảy ra, tưởng nút hỏng). Trả false khi vẫn không chép được
+        /// để caller báo rõ thay vì im lặng. Phải gọi trên UI thread
+        /// (STA) — mọi nút/menu copy đều ở UI thread.</summary>
+        public static bool TryCopyText(string text)
+        {
+            if (text == null) return false;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (text.Length == 0) Clipboard.Clear();
+                    else Clipboard.SetText(text);
+                    return true;
+                }
+                catch
+                {
+                    if (attempt < 4) System.Threading.Thread.Sleep(40);
+                }
+            }
+            return false;
+        }
+
         /// <summary>Menu chuột phải Sao chép cho thẻ tin nhắn/lỗi/diff.</summary>
         public static ContextMenu CopyMenu(Func<string> getText)
         {
@@ -1035,7 +1068,7 @@ namespace VibeLor.VS2022
                 try
                 {
                     string text = getText != null ? getText() : null;
-                    if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
+                    if (!string.IsNullOrEmpty(text)) TryCopyText(text);
                 }
                 catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
             };
@@ -1061,7 +1094,7 @@ namespace VibeLor.VS2022
                         // Selection.Text kèm \r\n ở cuối đoạn văn — cắt đuôi
                         // xuống dòng thừa, giữ nguyên nội dung đoạn chọn.
                         string text = box.Selection.Text.TrimEnd('\r', '\n');
-                        if (text.Length > 0) Clipboard.SetText(text);
+                        if (text.Length > 0) TryCopyText(text);
                     }
                 }
                 catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
@@ -1075,7 +1108,7 @@ namespace VibeLor.VS2022
                     try
                     {
                         string text = getWholeText();
-                        if (!string.IsNullOrEmpty(text)) Clipboard.SetText(text);
+                        if (!string.IsNullOrEmpty(text)) TryCopyText(text);
                     }
                     catch { /* clipboard Windows đôi khi bị tiến trình khác khóa */ }
                 };

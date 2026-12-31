@@ -6,7 +6,7 @@ Không cần nâng cấp Visual Studio 2026. Không cần chuyển sang VS Code.
 
 > **VibeLor sinh ra cho trường hợp này:** bạn bị khóa ở Visual Studio 2022, phải dùng gateway/model nội bộ vì riêng tư hoặc chi phí, model có thể yếu (Qwen Flash) và token phải tiết kiệm — nhưng vẫn muốn agent tự đọc project, sửa nhiều file, build/test, tự sửa lỗi, với duyệt diff rõ ràng trước mọi thay đổi.
 
-Phiên bản hiện tại: **1.2.29** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
+Phiên bản hiện tại: **1.2.30** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
 
 ---
 

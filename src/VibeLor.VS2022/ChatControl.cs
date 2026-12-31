@@ -2837,23 +2837,33 @@ namespace VibeLor.VS2022
             // Nút sao chép dạng icon (user chốt 30/12/2026): bấm xong icon đổi
             // dấu tick xanh + tooltip "Đã chép" 1,5 giây rồi về icon cũ.
             var copyBtn = Theme.SmallIconButton(Theme.CopyIcon(), "Sao chép code");
+            // Không cướp focus bàn phím khỏi ô nhập/selection khi bấm copy.
+            copyBtn.Focusable = false;
+            DispatcherTimer revert = null;
             copyBtn.Click += (s, e) =>
             {
-                try
+                // TryCopyText tự thử lại khi clipboard bị khóa chớp nhoáng;
+                // vẫn không chép được thì báo rõ ở dòng trạng thái thay vì
+                // im lặng (user yêu cầu chắc chắn nút copy dùng được
+                // 31/12/2026 — gốc lỗi cũ là IsDocumentEnabled=false ép
+                // nút disabled, xem Theme.SelectableText).
+                if (!Theme.TryCopyText(codeCopy))
                 {
-                    Clipboard.SetText(codeCopy);
-                    copyBtn.Content = Theme.CheckIcon(Theme.Success);
-                    copyBtn.ToolTip = "Đã chép";
-                    var revert = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
-                    revert.Tick += (s2, e2) =>
-                    {
-                        revert.Stop();
-                        copyBtn.Content = Theme.CopyIcon();
-                        copyBtn.ToolTip = "Sao chép code";
-                    };
-                    revert.Start();
+                    copyBtn.ToolTip = "Chưa chép được — bấm lại";
+                    SetStatus("Chưa chép được code (clipboard đang bận) — bấm lại nút sao chép.", Theme.Warning);
+                    return;
                 }
-                catch { /* clipboard bị khóa tạm thời */ }
+                copyBtn.Content = Theme.CheckIcon(Theme.Success);
+                copyBtn.ToolTip = "Đã chép";
+                if (revert != null) revert.Stop();
+                revert = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                revert.Tick += (s2, e2) =>
+                {
+                    revert.Stop();
+                    copyBtn.Content = Theme.CopyIcon();
+                    copyBtn.ToolTip = "Sao chép code";
+                };
+                revert.Start();
             };
             Grid.SetColumn(copyBtn, 1);
             headRow.Children.Add(copyBtn);
