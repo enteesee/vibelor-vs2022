@@ -904,6 +904,317 @@ class Program
                 "{\"action\":\"add\",\"name\":\"evil\",\"url\":\"https://user:secret@example.com/r.git\"}").IsError);
             try { Directory.Delete(gitRoot, true); } catch { }
 
+            // ---- Đính kèm: magic bytes, FromFile, giới hạn, vision, payload, queue ----
+            string attRoot = Path.Combine(Path.GetTempPath(), "vibelor-att-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(attRoot);
+            byte[] pngBytes = { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 };
+            byte[] jpgBytes = { 0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46 };
+            byte[] gifBytes = Encoding.ASCII.GetBytes("GIF89a....");
+            byte[] webpBytes = Encoding.ASCII.GetBytes("RIFF....WEBP");
+            byte[] bmpBytes = { (byte)'B', (byte)'M', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+            Check("att-magic-bytes",
+                AttachmentRules.DetectImageMime(pngBytes) == "image/png" &&
+                AttachmentRules.DetectImageMime(jpgBytes) == "image/jpeg" &&
+                AttachmentRules.DetectImageMime(gifBytes) == "image/gif" &&
+                AttachmentRules.DetectImageMime(webpBytes) == "image/webp" &&
+                AttachmentRules.DetectImageMime(bmpBytes) == "image/bmp" &&
+                AttachmentRules.DetectImageMime(Encoding.ASCII.GetBytes("BM text thuong")) == null &&
+                AttachmentRules.DetectImageMime(Encoding.ASCII.GetBytes("PK\x03\x04zip")) == null &&
+                AttachmentRules.DetectImageMime(new byte[] { 0x89, 0x50 }) == null &&
+                AttachmentRules.DetectImageMime(null) == null);
+            Check("att-format-size-vn",
+                AttachmentRules.FormatSize(0) == "0 B" &&
+                AttachmentRules.FormatSize(812) == "812 B" &&
+                AttachmentRules.FormatSize(1024) == "1 KB" &&
+                AttachmentRules.FormatSize(12698) == "12,4 KB" &&
+                AttachmentRules.FormatSize(1258291) == "1,2 MB" &&
+                AttachmentRules.FormatSize(AttachmentRules.MaxImageBytes) == "5 MB",
+                AttachmentRules.FormatSize(12698) + "/" + AttachmentRules.FormatSize(1258291));
+
+            // FromFile: ảnh thật đội đuôi .txt vẫn là ảnh; text đội đuôi .png bị từ chối
+            File.WriteAllBytes(Path.Combine(attRoot, "anh.txt"), pngBytes);
+            string attErr;
+            var attImg = AttachmentRules.FromFile(Path.Combine(attRoot, "anh.txt"), out attErr);
+            Check("att-fromfile-image-magic-not-ext", attImg != null && attImg.IsImage &&
+                attImg.MimeType == "image/png" && attErr == null &&
+                attImg.DataBase64 == Convert.ToBase64String(pngBytes), attErr ?? "");
+            File.WriteAllText(Path.Combine(attRoot, "gia.png"), "khong phai anh");
+            var attFake = AttachmentRules.FromFile(Path.Combine(attRoot, "gia.png"), out attErr);
+            Check("att-fromfile-fake-png-rejected", attFake == null && attErr.Contains("chưa hỗ trợ"), attErr ?? "");
+            File.WriteAllText(Path.Combine(attRoot, "Code.cs"), "class Code { /* noi-dung-code */ }");
+            var attText = AttachmentRules.FromFile(Path.Combine(attRoot, "Code.cs"), out attErr);
+            Check("att-fromfile-text-code", attText != null && attText.Kind == "text" &&
+                attText.TextContent.Contains("noi-dung-code") && attText.SizeBytes > 0, attErr ?? "");
+            // File nhạy cảm + nhị phân + loại chưa hỗ trợ
+            File.WriteAllText(Path.Combine(attRoot, ".env"), "SECRET=khong-duoc-lo-att");
+            var attSens = AttachmentRules.FromFile(Path.Combine(attRoot, ".env"), out attErr);
+            Check("att-fromfile-sensitive-blocked", attSens == null && attErr.Contains("nhạy cảm") &&
+                !attErr.Contains("khong-duoc-lo-att"), attErr ?? "");
+            File.WriteAllText(Path.Combine(attRoot, "credentials.json"), "{}");
+            Check("att-fromfile-credentials-blocked",
+                AttachmentRules.FromFile(Path.Combine(attRoot, "credentials.json"), out attErr) == null &&
+                attErr.Contains("nhạy cảm"), attErr ?? "");
+            File.WriteAllBytes(Path.Combine(attRoot, "bin.txt"),
+                new byte[] { (byte)'a', 0, (byte)'b', 0, (byte)'c' });
+            var attBin = AttachmentRules.FromFile(Path.Combine(attRoot, "bin.txt"), out attErr);
+            Check("att-fromfile-binary-nul-blocked", attBin == null && attErr.Contains("nhị phân"), attErr ?? "");
+            File.WriteAllBytes(Path.Combine(attRoot, "tai-lieu.pdf"),
+                Encoding.ASCII.GetBytes("%PDF-1.7 noi dung"));
+            var attPdf = AttachmentRules.FromFile(Path.Combine(attRoot, "tai-lieu.pdf"), out attErr);
+            Check("att-fromfile-pdf-unsupported", attPdf == null && attErr.Contains("chưa hỗ trợ") &&
+                attErr.Contains("chỉ ảnh"), attErr ?? "");
+            File.WriteAllBytes(Path.Combine(attRoot, "nen.zip"),
+                new byte[] { (byte)'P', (byte)'K', 3, 4, 0, 0 });
+            Check("att-fromfile-zip-unsupported",
+                AttachmentRules.FromFile(Path.Combine(attRoot, "nen.zip"), out attErr) == null &&
+                attErr.Contains("chưa hỗ trợ"), attErr ?? "");
+            Check("att-fromfile-missing",
+                AttachmentRules.FromFile(Path.Combine(attRoot, "khong-co.cs"), out attErr) == null &&
+                attErr.Contains("Không tìm thấy"), attErr ?? "");
+            // Text dài hơn 30.000 ký tự (nhưng dưới 512KB): cắt kèm ghi chú
+            File.WriteAllText(Path.Combine(attRoot, "log-dai.log"), new string('x', 40000));
+            var attLong = AttachmentRules.FromFile(Path.Combine(attRoot, "log-dai.log"), out attErr);
+            Check("att-fromfile-text-truncated", attLong != null &&
+                attLong.TextContent.Length <= AttachmentRules.MaxTextChars + 200 &&
+                attLong.TextContent.Contains("đã cắt bớt"), attErr ?? "");
+            // Text quá 512KB: lỗi rõ giới hạn
+            File.WriteAllText(Path.Combine(attRoot, "log-khung.log"), new string('y', 600000));
+            var attHuge = AttachmentRules.FromFile(Path.Combine(attRoot, "log-khung.log"), out attErr);
+            Check("att-fromfile-text-oversize", attHuge == null && attErr.Contains("512 KB"), attErr ?? "");
+            // Ảnh quá 5MB: lỗi rõ giới hạn
+            var bigPng = new byte[AttachmentRules.MaxImageBytes + 10];
+            Array.Copy(pngBytes, bigPng, pngBytes.Length);
+            File.WriteAllBytes(Path.Combine(attRoot, "anh-khung.png"), bigPng);
+            var attBigImg = AttachmentRules.FromFile(Path.Combine(attRoot, "anh-khung.png"), out attErr);
+            Check("att-fromfile-image-oversize", attBigImg == null && attErr.Contains("5 MB"), attErr ?? "");
+            // FromImageBytes: mime khai sai vẫn lấy magic thật; rỗng/quá lớn lỗi
+            var attPaste = AttachmentRules.FromImageBytes("dan.png", pngBytes, "image/jpeg", 800, 600, out attErr);
+            Check("att-fromimagebytes-magic-wins", attPaste != null && attPaste.MimeType == "image/png" &&
+                attPaste.Width == 800 && attPaste.Height == 600, attErr ?? "");
+            Check("att-fromimagebytes-empty",
+                AttachmentRules.FromImageBytes("x.png", new byte[0], "image/png", 0, 0, out attErr) == null &&
+                attErr.Contains("rỗng"), attErr ?? "");
+            Check("att-fromimagebytes-oversize",
+                AttachmentRules.FromImageBytes("x.png", bigPng, "image/png", 0, 0, out attErr) == null &&
+                attErr.Contains("5 MB"), attErr ?? "");
+            Check("att-fromimagebytes-not-image",
+                AttachmentRules.FromImageBytes("x.png", Encoding.ASCII.GetBytes("hello"), "image/png", 0, 0, out attErr) == null &&
+                attErr.Contains("Không nhận diện"), attErr ?? "");
+
+            // TryAdd: đầy 8, trùng Id, từng loại quá giới hạn, tổng quá giới hạn
+            var attList = new List<ChatAttachment>();
+            string attAddErr = null;
+            for (int i = 0; i < AttachmentRules.MaxCount; i++)
+                attAddErr = AttachmentRules.TryAdd(attList, new ChatAttachment
+                { Id = "a" + i, Name = "f" + i + ".txt", Kind = "text", TextContent = "x", SizeBytes = 10 });
+            Check("att-tryadd-ok-8", attAddErr == null && attList.Count == 8);
+            Check("att-tryadd-full", AttachmentRules.TryAdd(attList, new ChatAttachment
+                { Id = "a9", Name = "f9.txt", Kind = "text", TextContent = "x", SizeBytes = 10 }) != null &&
+                attList.Count == 8);
+            var attDup = new List<ChatAttachment> { attList[0] };
+            Check("att-tryadd-duplicate-id", AttachmentRules.TryAdd(attDup, attList[0].Clone()) != null &&
+                attDup.Count == 1);
+            Check("att-tryadd-image-oversize", AttachmentRules.TryAdd(new List<ChatAttachment>(),
+                new ChatAttachment { Id = "i1", Name = "to.png", Kind = "image",
+                    SizeBytes = AttachmentRules.MaxImageBytes + 1 }) != null);
+            Check("att-tryadd-text-oversize", AttachmentRules.TryAdd(new List<ChatAttachment>(),
+                new ChatAttachment { Id = "t1", Name = "to.log", Kind = "text",
+                    SizeBytes = AttachmentRules.MaxTextBytes + 1 }) != null);
+            var attTotal = new List<ChatAttachment>();
+            AttachmentRules.TryAdd(attTotal, new ChatAttachment { Id = "b1", Name = "1.png", Kind = "image", SizeBytes = 4718592 });
+            AttachmentRules.TryAdd(attTotal, new ChatAttachment { Id = "b2", Name = "2.png", Kind = "image", SizeBytes = 4718592 });
+            string attTotalErr = AttachmentRules.TryAdd(attTotal, new ChatAttachment
+                { Id = "b3", Name = "3.png", Kind = "image", SizeBytes = 4718592 });
+            Check("att-tryadd-total-oversize", attTotalErr != null && attTotalErr.Contains("Tổng") &&
+                attTotal.Count == 2, attTotalErr ?? "");
+            Check("att-tryadd-null", AttachmentRules.TryAdd(attList, null) != null);
+            // CloneList độc lập + null thành rỗng
+            var attCloned = AttachmentRules.CloneList(attTotal);
+            attCloned[0].Name = "da-sua.png";
+            Check("att-clonelist-independent", attTotal[0].Name == "1.png" &&
+                AttachmentRules.CloneList(null).Count == 0);
+            Check("att-textblock-for-model",
+                AttachmentRules.TextBlockForModel(attText).StartsWith("--- Tệp đính kèm: Code.cs (") &&
+                AttachmentRules.TextBlockForModel(attText).Contains("noi-dung-code") &&
+                AttachmentRules.TextBlockForModel(attImg) ==
+                    "[Ảnh đính kèm: anh.txt — không gửi được cho model này]");
+
+            // Heuristic vision
+            string attVisionFail = "";
+            foreach (var m in new[] { "qwen2.5-vl-72b-instruct", "qwen3-vl-plus", "qwen-vl-max",
+                         "gpt-4o-mini", "gpt-4.1", "gpt-5", "claude-sonnet-4-5", "gemini-2.5-flash",
+                         "llava-1.6", "pixtral-12b", "internvl2", "minicpm-v-2.6", "glm-4v-plus",
+                         "glm-4.5v", "step-1v", "o3-mini", "openai/o4-mini", "o1", "kimi-vl-a3b",
+                         "llama-3.2-90b-vision-instruct", "deepseek-vl2" })
+                if (!AttachmentRules.ModelLikelyVision(m)) attVisionFail += m + " ";
+            Check("att-model-vision-true", attVisionFail == "", attVisionFail);
+            attVisionFail = "";
+            foreach (var m in new[] { "", "qwen3.8-flash", "qwen3-coder-plus", "deepseek-chat",
+                         "gpt-4", "model-o12", "foo1-bar", "text-embedding-vision", "whisper-1" })
+                if (AttachmentRules.ModelLikelyVision(m)) attVisionFail += m + " ";
+            Check("att-model-vision-false", attVisionFail == "" &&
+                !AttachmentRules.ModelLikelyVision(null), attVisionFail);
+
+            // BuildMessagesJson: có ảnh / tắt gửi ảnh / không đính kèm / ảnh đã gỡ data
+            var attMsg = new ChatMessage("user", "xem giúp")
+            {
+                Attachments = new List<ChatAttachment> { attImg.Clone(), attText.Clone() }
+            };
+            var attJson = ApiClient.BuildMessagesJson(
+                new List<ChatMessage> { attMsg }, true);
+            var attContent = attJson[0]["content"] as Newtonsoft.Json.Linq.JArray;
+            Check("att-payload-image-array", attContent != null && attContent.Count == 2 &&
+                (string)attContent[0]["type"] == "text" &&
+                ((string)attContent[0]["text"]).Contains("xem giúp") &&
+                ((string)attContent[0]["text"]).Contains("noi-dung-code") &&
+                (string)attContent[1]["type"] == "image_url" &&
+                ((string)attContent[1]["image_url"]["url"]).StartsWith("data:image/png;base64,"),
+                attJson.ToString());
+            var attJsonOff = ApiClient.BuildMessagesJson(new List<ChatMessage> { attMsg }, false);
+            string attOffText = (string)attJsonOff[0]["content"];
+            Check("att-payload-images-off-string", attOffText != null &&
+                attOffText.Contains("[Ảnh đính kèm: anh.txt") &&
+                attOffText.Contains("noi-dung-code") &&
+                !attJsonOff.ToString().Contains("image_url"), attJsonOff.ToString());
+            var attJsonPlain = ApiClient.BuildMessagesJson(
+                new List<ChatMessage> { new ChatMessage("user", "chao") }, true);
+            Check("att-payload-plain-string", (string)attJsonPlain[0]["content"] == "chao");
+            var attStripped = attImg.Clone(); attStripped.DataBase64 = null;
+            var attJsonStripped = ApiClient.BuildMessagesJson(new List<ChatMessage>
+            {
+                new ChatMessage("user", "anh cu") { Attachments = new List<ChatAttachment> { attStripped } }
+            }, true);
+            Check("att-payload-stripped-placeholder",
+                ((string)attJsonStripped[0]["content"]).Contains("[Ảnh đính kèm: anh.txt"));
+            // SendImagesToModel: mặc định bật, Clone/CopyFrom mang theo
+            var attSettings = new AiSettings();
+            Check("att-send-images-default-on", attSettings.SendImagesToModel);
+            attSettings.SendImagesToModel = false;
+            var attSettingsCopy = new AiSettings();
+            attSettingsCopy.CopyFrom(attSettings.Clone());
+            Check("att-send-images-clone-copyfrom", !attSettingsCopy.SendImagesToModel);
+
+            // Fallback 400: gateway từ chối image_url -> gửi lại không ảnh + Notice
+            var attBodies = new List<string>();
+            var attNotices = new List<string>();
+            var attMock = new MockHandler(req =>
+            {
+                attBodies.Add(req.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                if (attBodies.Count == 1)
+                    return MockHandler.Json(400, "{\"error\":{\"message\":\"image_url not supported by this model\"}}");
+                return MockHandler.Sse("data: {\"choices\":[{\"delta\":{\"content\":\"da xem placeholder\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n");
+            });
+            string attReply = "";
+            new ApiClient(new AiSettings { BaseUrl = "https://gw.local/v1", Model = "m-text" }, attMock)
+                .StreamChatAsync(new List<ChatMessage> { attMsg }, null, 64, chunk =>
+                {
+                    if (chunk.Text != null) attReply += chunk.Text;
+                    if (chunk.Notice != null) attNotices.Add(chunk.Notice);
+                }, CancellationToken.None).GetAwaiter().GetResult();
+            Check("att-400-image-fallback", attReply == "da xem placeholder" &&
+                attBodies.Count == 2 && attBodies[0].Contains("image_url") &&
+                !attBodies[1].Contains("image_url") &&
+                attBodies[1].Contains("[Ảnh đính kèm: anh.txt") &&
+                attNotices.Exists(n => n.Contains("từ chối ảnh đính kèm")),
+                string.Join(" | ", attNotices));
+            // 400 do reasoning_effort (body không nhắc ảnh): giữ ảnh ở lần thử lại
+            var attBodies2 = new List<string>();
+            var attMock2 = new MockHandler(req =>
+            {
+                attBodies2.Add(req.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+                if (attBodies2.Count == 1)
+                    return MockHandler.Json(400, "{\"error\":{\"message\":\"reasoning_effort unsupported\"}}");
+                return MockHandler.Sse("data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n");
+            });
+            new ApiClient(new AiSettings { BaseUrl = "https://gw.local/v1", Model = "m-vision" }, attMock2)
+                .StreamChatAsync(new List<ChatMessage> { attMsg }, null, 64, chunk => { },
+                    CancellationToken.None).GetAwaiter().GetResult();
+            Check("att-400-reasoning-keeps-image", attBodies2.Count == 2 &&
+                attBodies2[1].Contains("image_url") &&
+                !attBodies2[1].Contains("reasoning_effort"));
+
+            // Queue đính kèm: text rỗng + tệp, clone draft, commit edit
+            var attQueue = new PromptQueue();
+            var attDraft = attImg.Clone();
+            var attQueued = attQueue.Enqueue("", new List<ChatAttachment> { attDraft });
+            attDraft.Name = "draft-da-sua.png";
+            Check("att-queue-empty-text-with-file", attQueued != null && attQueued.Text == "" &&
+                attQueued.Attachments.Count == 1 &&
+                attQueued.Attachments[0].Name == "anh.txt");
+            Check("att-queue-empty-no-file-null", attQueue.Enqueue("  ") == null &&
+                attQueue.Enqueue("", new List<ChatAttachment>()) == null && attQueue.Count == 1);
+            attQueue.BeginEdit(attQueued.Id);
+            Check("att-queue-commit-edit-keep-attachments",
+                attQueue.CommitEdit("sua chu") && attQueued.Text == "sua chu" &&
+                attQueued.Attachments.Count == 1);
+            attQueue.BeginEdit(attQueued.Id);
+            var attNewDraft = new List<ChatAttachment> { attText.Clone() };
+            Check("att-queue-commit-edit-new-attachments",
+                attQueue.CommitEdit("", attNewDraft) && attQueue.Count == 1 &&
+                attQueued.Text == "" && attQueued.Attachments.Count == 1 &&
+                attQueued.Attachments[0].Kind == "text");
+            attNewDraft[0].Name = "draft-sua-sau.cs";
+            Check("att-queue-commit-edit-cloned", attQueued.Attachments[0].Name == "Code.cs");
+            attQueue.BeginEdit(attQueued.Id);
+            Check("att-queue-commit-edit-empty-both-removes",
+                attQueue.CommitEdit(" ", new List<ChatAttachment>()) && attQueue.Count == 0);
+            Check("att-queue-requeue-front-attachments",
+                attQueue.RequeueFront("", new List<ChatAttachment> { attImg.Clone() }) &&
+                attQueue.Items[0].Attachments.Count == 1 && attQueue.Items[0].Text == "");
+
+            // Agent: task rỗng + đính kèm -> câu mặc định, clone vào History,
+            // ảnh cũ hơn 2 tin user-có-ảnh gần nhất bị gỡ DataBase64.
+            // BaseUrl rỗng nên RunAsync ném lỗi sau khi đã thêm tin + TrimHistory.
+            var attAgent = new Agent(new AiSettings { Mode = AgentMode.Chat },
+                new FakeHost { WorkspaceRoot = attRoot }, null);
+            for (int i = 1; i <= 3; i++)
+                attAgent.History.Add(new ChatMessage("user", "anh " + i)
+                {
+                    Attachments = new List<ChatAttachment>
+                    {
+                        new ChatAttachment { Id = "old" + i, Name = "old" + i + ".png",
+                            Kind = "image", MimeType = "image/png", DataBase64 = "AAAA", SizeBytes = 3 }
+                    }
+                });
+            var attNew = attImg.Clone();
+            string attRunError = "";
+            try
+            {
+                attAgent.RunAsync("", ev => { }, CancellationToken.None,
+                    new List<ChatAttachment> { attNew }).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { attRunError = ex.Message; }
+            attNew.Name = "draft-sau-khi-gui.png";
+            var attUserMsgs = attAgent.History.FindAll(m => m.Role == "user");
+            Check("att-agent-empty-task-default-content", attRunError.Contains("Base URL") &&
+                attUserMsgs.Count == 4 &&
+                attUserMsgs[3].Content == "Xem tệp đính kèm và cho biết bạn thấy gì / cần làm gì tiếp." &&
+                attUserMsgs[3].Attachments[0].Name == "anh.txt",
+                attRunError + " / " + (attUserMsgs.Count > 3 ? attUserMsgs[3].Content : "?"));
+            Check("att-agent-trim-old-images",
+                attUserMsgs[0].Attachments[0].DataBase64 == null &&
+                attUserMsgs[1].Attachments[0].DataBase64 == null &&
+                attUserMsgs[2].Attachments[0].DataBase64 == "AAAA" &&
+                attUserMsgs[3].Attachments[0].DataBase64 != null &&
+                attUserMsgs[0].Attachments[0].Name == "old1.png");
+
+            // Session roundtrip giữ đính kèm (kể cả IsImage chỉ-đọc)
+            var attStorage = new Storage(Path.Combine(attRoot, "appdata"));
+            string attSessionId = attStorage.SaveSession(null, new List<ChatMessage>
+            {
+                new ChatMessage("user", "xem anh")
+                {
+                    Attachments = new List<ChatAttachment> { attImg.Clone(), attText.Clone() }
+                }
+            });
+            var attLoaded = attStorage.LoadSession(attSessionId);
+            Check("att-session-roundtrip", attLoaded.Count == 1 &&
+                attLoaded[0].Attachments != null && attLoaded[0].Attachments.Count == 2 &&
+                attLoaded[0].Attachments[0].IsImage &&
+                attLoaded[0].Attachments[0].DataBase64 == attImg.DataBase64 &&
+                attLoaded[0].Attachments[1].TextContent.Contains("noi-dung-code"));
+            try { Directory.Delete(attRoot, true); } catch { }
+
         Console.WriteLine("TOTAL " + _passed + " passed, " + _failed + " failed");
         return _failed == 0 ? 0 : 1;
     }

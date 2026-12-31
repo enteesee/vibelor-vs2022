@@ -27,7 +27,7 @@ namespace VibeLor.VS2022
         private PasswordBox _apiKey;
         private ComboBox _reasoning, _proxyMode, _approval;
         private TextBox _maxTokens, _context, _temperature, _maxSteps, _firstByteTimeout, _idleTimeout;
-        private CheckBox _inline, _nativeTools, _showKey, _showOnStartup;
+        private CheckBox _inline, _nativeTools, _showKey, _showOnStartup, _sendImages;
         private CheckBox _autoEdit, _autoCreate, _autoDelete, _autoTerminal, _autoBuildTest, _autoGit;
         private bool _syncingApproval;
         private Button _testBtn, _modelsBtn, _saveBtn;
@@ -342,6 +342,12 @@ namespace VibeLor.VS2022
             _showOnStartup = Theme.Check("Hiện VibeLor mặc định khi mở Visual Studio (không cần thì đóng tab; bỏ tick để không tự hiện)",
                 _s.ShowOnStartup);
             rights.Children.Add(_showOnStartup);
+            _sendImages = Theme.Check("Gửi ảnh đính kèm cho model (vision)",
+                _s.SendImagesToModel);
+            _sendImages.ToolTip = "Bật: ảnh đính kèm (nút +, Ctrl+V dán ảnh chụp màn hình, kéo-thả) gửi kèm dạng vision để model nhìn thấy. " +
+                "Tắt khi gateway/model không hỗ trợ ảnh: ảnh chỉ hiện trong khung chat, model chỉ nhận dòng ghi chú có ảnh đính kèm. " +
+                "Model từ chối ảnh giữa chừng thì VibeLor tự gửi lại không kèm ảnh và báo rõ.";
+            rights.Children.Add(_sendImages);
 
             // ----- Thẻ 3: Luật của tôi (rule bật/tắt từng cái) -----
             BuildRulesSection(panel);
@@ -379,6 +385,7 @@ namespace VibeLor.VS2022
                 _nativeTools.IsChecked = true;
                 _inline.IsChecked = false;
                 _showOnStartup.IsChecked = true;
+                _sendImages.IsChecked = true;
                 _proxyMode.SelectedIndex = 0;
                 SetStatus("Đã khôi phục mặc định cho các mục kỹ thuật — bấm Lưu để áp dụng.", false);
             };
@@ -867,6 +874,7 @@ namespace VibeLor.VS2022
                 Mode = _s.Mode,
                 InlineCompletion = _inline.IsChecked == true,
                 ShowOnStartup = _showOnStartup.IsChecked == true,
+                SendImagesToModel = _sendImages.IsChecked == true,
                 InlineDebounceMs = _s.InlineDebounceMs,
                 TerminalTimeoutSeconds = _s.TerminalTimeoutSeconds,
                 ProxyMode = (string)_proxyMode.SelectedItem,
@@ -921,6 +929,7 @@ namespace VibeLor.VS2022
             _s.AutoApproveGit = draft.AutoApproveGit;
             _s.InlineCompletion = draft.InlineCompletion;
             _s.ShowOnStartup = draft.ShowOnStartup;
+            _s.SendImagesToModel = draft.SendImagesToModel;
             _s.ProxyMode = draft.ProxyMode;
             _s.ProxyUrl = draft.ProxyUrl;
             _s.ExtraHeadersJson = draft.ExtraHeadersJson;

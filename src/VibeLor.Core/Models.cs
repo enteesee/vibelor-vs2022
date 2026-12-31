@@ -187,6 +187,13 @@ namespace VibeLor.Core
         public string ExtraHeadersJson = "";
         public string Language = "vi";
         public bool InlineCompletion = false;
+        // Gửi ảnh đính kèm cho model dạng image_url (model vision). Tắt khi
+        // model/gateway không hỗ trợ ảnh: ảnh chỉ còn placeholder text,
+        // file text/code đính kèm vẫn gửi bình thường. Settings cũ thiếu
+        // field vẫn mặc định true nhờ initializer khi deserialize. Gateway
+        // từ chối ảnh (400) thì ApiClient tự gửi lại không kèm ảnh dù
+        // công tắc này đang bật.
+        public bool SendImagesToModel = true;
         // Hiện tab VibeLor mặc định ngay khi mở Visual Studio (user 30/12/2026:
         // cài xong không thấy tool đâu cả). Không cần thì đóng tab; bỏ tick trong
         // Cài đặt nếu không muốn tự hiện ở lần mở VS sau. Settings cũ thiếu field
@@ -254,6 +261,7 @@ namespace VibeLor.Core
             ExtraHeadersJson = other.ExtraHeadersJson;
             Language = other.Language;
             InlineCompletion = other.InlineCompletion;
+            SendImagesToModel = other.SendImagesToModel;
             ShowOnStartup = other.ShowOnStartup;
             InlineDebounceMs = other.InlineDebounceMs;
             TerminalTimeoutSeconds = other.TerminalTimeoutSeconds;
@@ -302,6 +310,10 @@ namespace VibeLor.Core
         public string Content;
         public string ToolCallId;
         public List<ToolCall> ToolCalls;
+        // Tệp đính kèm của tin user (ảnh/text-code); null = không đính kèm.
+        // Lưu cùng session; ảnh cũ bị TrimHistory gỡ DataBase64 (giữ
+        // Name/Kind) để file session không phình.
+        public List<ChatAttachment> Attachments;
         public ChatMessage() { }
         public ChatMessage(string role, string content) { Role = role; Content = content; }
     }

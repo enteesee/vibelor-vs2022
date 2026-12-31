@@ -269,6 +269,26 @@ jobs:
           if ($models -notmatch 'HistoryBudgetTokens' -or $models -notmatch 'class TokenStats') {
             throw "Models.cs mat HistoryBudgetTokens/TokenStats (logic context/token)"
           }
+          # Dinh kem anh/file (1.2.29): paste clipboard + nut + + keo-tha,
+          # vision payload + fallback 400 go anh, the chat trong suot,
+          # welcome gon co nut X. Mat moc nao la tinh nang thanh trang tri.
+          $attach = Get-Content src/VibeLor.Core/Attachments.cs -Raw
+          foreach ($need in @('class ChatAttachment','AttachmentRules','ModelLikelyVision','MaxImageBytes')) {
+            if ($attach -notmatch [regex]::Escape($need)) { throw "Attachments.cs mat '$need'" }
+          }
+          $api = Get-Content src/VibeLor.Core/ApiClient.cs -Raw
+          if ($api -notmatch 'BuildMessagesJson' -or $api -notmatch 'image_url') {
+            throw "ApiClient.cs mat payload vision (BuildMessagesJson/image_url)"
+          }
+          foreach ($need in @('OpenAttachPicker','_attachBar','AddPastingHandler','ShowImageViewer','_welcomeDismissed','MessageCard')) {
+            if ($chat -notmatch [regex]::Escape($need)) { throw "ChatControl.cs mat '$need' (dinh kem/welcome/the trong)" }
+          }
+          if ($theme -notmatch 'MessageCard' -or $theme -notmatch 'BorderFaintBrush') {
+            throw "Theme.cs mat MessageCard trong suot / BorderFaintBrush"
+          }
+          if ($settingsUi -notmatch '_sendImages') {
+            throw "SettingsWindow.cs mat tick gui anh vision (_sendImages)"
+          }
           if ($env:GITHUB_REF -like 'refs/tags/v*') {
             $tag = $env:GITHUB_REF -replace '^refs/tags/v', ''
             if ($tag -ne $mv) { throw "Tag v$tag lệch version manifest $mv — không release bản ghi sai version" }

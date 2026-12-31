@@ -23,10 +23,10 @@ DANGER = (229, 72, 77)        # #E5484D (Theme.Danger)
 WARNING = (212, 148, 26)      # #D4941A (Theme.Warning)
 WHITE = (255, 255, 255)
 
-DARK = dict(bg=(37, 37, 38), card=(45, 45, 48), border=(69, 69, 74),
+DARK = dict(bg=(37, 37, 38), card=(41, 41, 43), border=(57, 57, 60),
             text=(241, 241, 241), muted=(168, 168, 173), input=(58, 58, 62),
             code=(30, 30, 34))
-LIGHT = dict(bg=(245, 245, 245), card=(252, 252, 252), border=(205, 205, 208),
+LIGHT = dict(bg=(245, 245, 245), card=(247, 247, 247), border=(219, 219, 221),
              text=(30, 30, 30), muted=(110, 110, 115), input=(238, 238, 240),
              code=(238, 238, 240))
 ACCENT2 = (109, 92, 246)  # đầu gradient logo/nút chính
@@ -207,13 +207,55 @@ def queue_tray(c, x, y, w, items, paused=False, editing=-1):
     return tray_h + 8
 
 
+def fake_screenshot(c, x, y, w, h):
+    """Thumbnail gia lap anh chup man hinh loi: nen toi, dong chu, vach do."""
+    c.rr(x, y, w, h, 9, fill=(30, 30, 34), outline=blend(c.t["border"], c.t["bg"], 0.7))
+    for i, ww in enumerate((0.72, 0.55, 0.64)):
+        c.d.rounded_rectangle([(x + 6) * S, (y + 7 + i * 9) * S,
+                               (x + 6 + (w - 12) * ww) * S, (y + 11 + i * 9) * S],
+                              radius=2 * S, fill=(120, 125, 135))
+    c.d.rounded_rectangle([(x + 6) * S, (y + h - 13) * S, (x + w - 10) * S, (y + h - 9) * S],
+                          radius=2 * S, fill=DANGER)
+
+
+def attach_tray(c, x, y, attachments):
+    """Khay dinh kem tren o nhap: thumbnail anh 52x52 + nut x, chip file
+    badge duoi + ten + size + x, dong hint vision nho ben duoi."""
+    cx = x
+    for att in attachments:
+        if att[0] == "image":
+            fake_screenshot(c, cx, y, 52, 52)
+            c.d.ellipse([(cx + 40) * S, (y + 3) * S, (cx + 55) * S, (y + 18) * S],
+                        fill=(20, 20, 22, 190))
+            c.text(cx + 44.5, y + 3.5, "×", 11, WHITE, glyph=True)
+            cx += 58
+        else:
+            name, size = att[1], att[2]
+            ext = name.rsplit(".", 1)[-1].upper()
+            bw = c.tw(ext, 10, semi=True) + 12
+            chip_w = 8 + bw + 7 + c.tw(name, 11.5) + 7 + c.tw(size, 10.5) + 22
+            c.rr(cx, y + 10, chip_w, 32, 9, fill=c.t["input"],
+                 outline=blend(c.t["border"], c.t["bg"], 0.8))
+            c.rr(cx + 7, y + 17, bw, 18, 5, fill=blend(ACCENT, c.t["card"], 0.18))
+            c.text(cx + 13, y + 20, ext, 10, ACCENT, semi=True)
+            tx = cx + 7 + bw + 7
+            tx += c.text(tx, y + 18, name, 11.5) + 7
+            tx += c.text(tx, y + 20, size, 10.5, c.t["muted"]) + 4
+            c.text(tx, y + 17, "×", 13, c.t["muted"], glyph=True)
+            cx += chip_w + 6
+    c.text(x, y + 58, "Ảnh gửi kèm dạng vision cho model.", 10.5, c.t["muted"])
+    return 84
+
+
 def composer(c, x, y, w, typed="", chips=(), running=False, queue=(),
-             paused=False, editing=-1, placeholder=None):
+             paused=False, editing=-1, placeholder=None, attachments=()):
     """Composer: khay hàng đợi (khi có) → chip @file/lệnh → ô nhập → vạch
     ngăn → toolbar @ / + pill model/chế độ/duyệt GỌN (cao 28, hẹp) + nút
     Gửi ô vuông bo góc kiểu logo 28 (không tròn xoe). Đang xử lý nút Gửi
     vẫn hiện để gửi vào hàng đợi; Dừng nằm ở thanh trạng thái."""
     top = y + 10
+    if attachments:
+        top += attach_tray(c, x + 12, top, attachments)
     if queue:
         top += queue_tray(c, x + 12, top, w - 24, queue, paused, editing)
     if chips:
@@ -232,20 +274,20 @@ def composer(c, x, y, w, typed="", chips=(), running=False, queue=(),
     c.d.line([(x + 12) * S, div_y * S, (x + w - 12) * S, div_y * S],
              fill=blend(c.t["border"], c.t["card"], 0.55), width=S)
     bar_y = div_y + 7
-    for i, glyph in enumerate(("@", "/")):
+    for i, glyph in enumerate(("+", "@", "/")):
         gx = x + 8 + i * 26
         gw = c.tw(glyph, 13, semi=True)
         c.text(gx + (24 - gw) / 2, bar_y + 5, glyph, 13, c.t["muted"], semi=True)
-    px = x + 62
+    px = x + 88
     px += combo(c, px, bar_y, "qwen3.8-flash", 104, h=28) + 4
     px += combo(c, px, bar_y, "Agent", 60, h=28) + 4
     combo(c, px, bar_y, "Ask", 74, h=28)
     # nút Gửi/Lưu ô vuông bo góc 8 kiểu logo, 28x28 thẳng hàng pill gọn
     sx = x + w - 12 - 28
     cx, cy = sx + 14, bar_y + 14
-    fill = blend(ACCENT2, ACCENT, 0.45) if typed or editing >= 0 else blend(ACCENT, c.t["card"], 0.42)
+    fill = blend(ACCENT2, ACCENT, 0.45) if typed or attachments or editing >= 0 else blend(ACCENT, c.t["card"], 0.42)
     c.rr(sx, bar_y, 28, 28, 8, fill=fill)
-    fg = WHITE if typed or editing >= 0 else blend(WHITE, fill, 0.7)
+    fg = WHITE if typed or attachments or editing >= 0 else blend(WHITE, fill, 0.7)
     if editing >= 0:
         c.d.line([((cx - 5) * S, (cy + 0.5) * S), ((cx - 1.5) * S, (cy + 4) * S),
                   ((cx + 5.5) * S, (cy - 4.5) * S)], fill=fg, width=int(2 * S), joint="curve")
@@ -259,12 +301,14 @@ def composer(c, x, y, w, typed="", chips=(), running=False, queue=(),
 
 def input_area(c, w, y, status="Xong.", dot=SUCCESS, typed="", token="<redacted>",
                chips=(), queue=(), paused=False, editing=-1, running=False,
-               placeholder=None):
+               placeholder=None, attachments=()):
     queue_h = (26 + len(queue) * 26 + 6 + 8) if queue else 0
-    card_h = 10 + queue_h + (27 if chips else 0) + 38 + 7 + 28 + 8
+    attach_h = 84 if attachments else 0
+    card_h = 10 + attach_h + queue_h + (27 if chips else 0) + 38 + 7 + 28 + 8
     card(c, 10, y, w - 20, card_h, radius=16)
     composer(c, 10, y, w - 20, typed=typed, chips=chips, queue=queue,
-             paused=paused, editing=editing, placeholder=placeholder)
+             paused=paused, editing=editing, placeholder=placeholder,
+             attachments=attachments)
     sy = y + card_h + 8
     c.d.ellipse([14 * S, (sy + 4) * S, 22 * S, (sy + 12) * S], fill=dot)
     c.text(28, sy, status, 11.5, c.t["muted"])
@@ -291,7 +335,7 @@ def action_group(c, x, y, w, rows):
             h += 8 + len(r["body"]) * 16 + 8
         return h
     total = sum(row_h(r) for r in rows) + (len(rows) - 1)
-    card(c, x, y, w, total, radius=10)
+    card(c, x, y, w, total, radius=10, fill=c.t["bg"], outline=c.t["bg"])
     ry = y
     for i, r in enumerate(rows):
         if i > 0:
@@ -357,13 +401,13 @@ def chat_dark():
     w, h = 540, 732
     c = Canvas(w, h, DARK)
     y = header(c, w, "qwen3.8-flash · https://gateway-noi-bo/v1") + 2
-    card(c, 12, y, w - 24, 74, fill=blend(ACCENT, DARK["bg"], 0.16),
-         outline=blend(ACCENT, DARK["bg"], 0.45))
+    card(c, 12, y, w - 24, 74, fill=blend(ACCENT, DARK["bg"], 0.08),
+         outline=DARK["bg"])
     role(c, 24, y + 9, "Bạn", SUCCESS, "YÊU CẦU")
     c.wrap(24, y + 36, "Thêm nút xuất Excel cho form báo cáo, build kiểm chứng giúp tôi",
            w - 48, 12.5)
     y += 84
-    card(c, 12, y, w - 24, 168)
+    card(c, 12, y, w - 24, 168, fill=DARK["bg"], outline=DARK["bg"])
     role(c, 24, y + 9, "VibeLor", ACCENT, "TRẢ LỜI")
     c.wrap(24, y + 36, "Tôi dùng lại ReportExporter sẵn có, gắn vào nút btnExport:",
            w - 48, 12.5)
@@ -404,23 +448,20 @@ def chat_light():
     w, h = 540, 700
     c = Canvas(w, h, LIGHT)
     y = header(c, w, "qwen3.8-flash · gateway nội bộ") + 2
-    card(c, 12, y, w - 24, 196)
-    role(c, 24, y + 10, "VibeLor", ACCENT, "SẴN SÀNG")
-    c.text(24, y + 38, "Sẵn sàng vibe code A-Z trong Visual Studio 2022.", 13, semi=True)
-    yy = c.wrap(24, y + 64,
-                "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong.\n"
-                "Bôi đen code > chuột phải > VibeLor xổ: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.",
-                w - 48, 12.5, c.t["muted"])
-    chips = ["Giải thích solution này", "Build và sửa lỗi", "/fix", "/comment"]
-    x, cy = 24, yy + 8
+    card(c, 12, y, w - 24, 92, fill=blend(ACCENT, LIGHT["bg"], 0.08), outline=LIGHT["bg"])
+    c.text(24, y + 9, "Sẵn sàng — mô tả việc cần làm ở ô dưới rồi Enter.", 12.5, semi=True)
+    c.text(w - 36, y + 7, "×", 15, c.t["muted"], glyph=True)
+    c.wrap(24, y + 31,
+           "Nút + / Ctrl+V / kéo-thả để đính kèm ảnh, file · lệnh tắt /fix /test /review /explain /comment · đang xử lý vẫn gửi tiếp vào hàng đợi.",
+           w - 72, 11.5, c.t["muted"], lh=16)
+    chips = ["Giải thích solution", "Build + sửa lỗi", "Viết test"]
+    x, cy = 24, y + 62
     for chip in chips:
-        cw = c.tw(chip, 12) + 20
-        if x + cw > w - 24:
-            x, cy = 24, cy + 36
-        c.rr(x, cy, cw, 28, 8, fill=blend(ACCENT, LIGHT["bg"], 0.12), outline=ACCENT)
-        c.text(x + 10, cy + 6, chip, 12)
+        cw = c.tw(chip, 11.5) + 16
+        c.rr(x, cy, cw, 22, 8, fill=blend(ACCENT, LIGHT["bg"], 0.12), outline=blend(ACCENT, LIGHT["bg"], 0.5))
+        c.text(x + 8, cy + 4, chip, 11.5)
         x += cw + 6
-    y += 208
+    y += 104
     # menu chuột phải minh họa
     card(c, 24, y, 210, 166, fill=LIGHT["card"])
     c.text(38, y + 10, "VibeLor  >", 12.5, semi=True)
@@ -891,6 +932,48 @@ def git_demo():
     c.save("git-demo.png")
 
 
+def attach_demo():
+    w, h = 560, 640
+    c = Canvas(w, h, DARK)
+    logo(c, 16, 14)
+    c.text(54, 12, "Đính kèm ảnh / file — paste, nút +, kéo-thả", 15, semi=True)
+    c.text(54, 34, "Ctrl+V dán ảnh chụp màn hình không cần lưu file · thumbnail + chip file, bấm × để gỡ",
+           11.5, c.t["muted"])
+    y = 62
+    # welcome gon + X
+    c.text(16, y, "Chat mới: hướng dẫn gọn 2 dòng + 3 nút nhanh + nút × đóng:", 12, c.t["muted"], semi=True)
+    wy = y + 22
+    card(c, 16, wy, w - 32, 92, fill=blend(ACCENT, DARK["bg"], 0.08), outline=DARK["bg"])
+    c.text(28, wy + 9, "Sẵn sàng — mô tả việc cần làm ở ô dưới rồi Enter.", 12.5, semi=True)
+    c.text(w - 40, wy + 7, "×", 15, c.t["muted"], glyph=True)
+    c.wrap(28, wy + 31,
+           "Nút + / Ctrl+V / kéo-thả để đính kèm ảnh, file · lệnh tắt /fix /test /review /explain /comment · đang xử lý vẫn gửi tiếp vào hàng đợi.",
+           w - 84, 11.5, c.t["muted"], lh=16)
+    x = 28
+    for chip in ["Giải thích solution", "Build + sửa lỗi", "Viết test"]:
+        cw = c.tw(chip, 11.5) + 16
+        c.rr(x, wy + 62, cw, 22, 8, fill=blend(ACCENT, DARK["bg"], 0.14), outline=blend(ACCENT, DARK["bg"], 0.5))
+        c.text(x + 8, wy + 66, chip, 11.5)
+        x += cw + 6
+    y = wy + 92 + 18
+    # tin user trong suot + thumbnail
+    c.text(16, y, "Tin đã gửi: thẻ trong suốt hòa nền, ảnh hiện thumbnail bấm xem lớn:", 12, c.t["muted"], semi=True)
+    uy = y + 22
+    card(c, 16, uy, w - 32, 108, fill=blend(ACCENT, DARK["bg"], 0.08), outline=DARK["bg"])
+    role(c, 28, uy + 9, "Bạn", SUCCESS, "YÊU CẦU")
+    c.text(28, uy + 34, "Lỗi này là sao, sửa giúp tôi", 12.5)
+    fake_screenshot(c, 28, uy + 56, 74, 44)
+    y = uy + 108 + 18
+    # composer co dinh kem
+    c.text(16, y, "Composer: khay đính kèm trên ô nhập, nút + trước @ / :", 12, c.t["muted"], semi=True)
+    cy = y + 22
+    card(c, 16, cy, w - 32, 175, radius=16)
+    composer(c, 16, cy, w - 32, typed="Xem ảnh lỗi và log đính kèm, tìm nguyên nhân",
+             attachments=(("image",), ("file", "error.log", "12,4 KB")))
+    c.save("attach-demo.png")
+
+
+
 chat_dark()
 git_demo()
 rules_demo()
@@ -898,6 +981,7 @@ select_copy_demo()
 chat_light()
 action_demo()
 composer_demo()
+attach_demo()
 settings_dark()
 approval_dark()
 choice_dark()

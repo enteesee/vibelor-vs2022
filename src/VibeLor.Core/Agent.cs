@@ -91,20 +91,32 @@ namespace VibeLor.Core
             return delta;
         }
 
-        public async Task RunAsync(string userTask, Action<AgentEvent> onEvent, CancellationToken ct)
+        public async Task RunAsync(string userTask, Action<AgentEvent> onEvent, CancellationToken ct,
+            List<ChatAttachment> attachments = null)
         {
+            // Chỉ đính kèm mà không gõ chữ: dùng câu mặc định để model biết
+            // phải xem tệp và phản hồi, thay vì gửi tin user rỗng.
+            var clonedAttachments = AttachmentRules.CloneList(attachments);
+            string effectiveTask = userTask ?? "";
+            if (string.IsNullOrWhiteSpace(effectiveTask) && clonedAttachments.Count > 0)
+                effectiveTask = "Xem tệp đính kèm và cho biết bạn thấy gì / cần làm gì tiếp.";
             // Checkpoint trước lượt sửa: khôi phục được toàn bộ file lượt này đụng vào
-            if (_s.Mode == AgentMode.Agent) Tools.Checkpoints.Begin(userTask);
+            if (_s.Mode == AgentMode.Agent) Tools.Checkpoints.Begin(effectiveTask);
             // @file/@folder mentions: nạp nội dung được nhắc để model khỏi tốn lượt đọc
-            string enriched = ExpandMentions(userTask);
+            string enriched = ExpandMentions(effectiveTask);
             // Dựng lại system prompt mỗi lượt: mode/skill/rules/file đang mở đổi là ăn ngay,
             // không đóng băng ở tin nhắn đầu tiên của phiên.
-            string systemPrompt = PromptBuilder.SystemPrompt(_s, _host, userTask);
+            string systemPrompt = PromptBuilder.SystemPrompt(_s, _host, effectiveTask);
             if (History.Count == 0 || History[0].Role != "system")
                 History.Insert(0, new ChatMessage("system", systemPrompt));
             else
                 History[0].Content = systemPrompt;
-            History.Add(new ChatMessage("user", enriched));
+            // Clone đính kèm vào History: draft UI sửa/xóa sau khi gửi
+            // không đụng bản đang nằm trong lịch sử/session.
+            History.Add(new ChatMessage("user", enriched)
+            {
+                Attachments = clonedAttachments.Count > 0 ? clonedAttachments : null
+            });
             TrimHistory();
 
             var toolDefs = _s.Mode == AgentMode.Chat ? null : ToolExecutor.ToolDefinitions();
@@ -386,6 +398,7 @@ namespace VibeLor.Core
 
         private void TrimHistory()
         {
+            StripOldImageData();
             // Tiết kiệm token: kết quả tool cũ (trừ 8 tin gần nhất) nén còn đầu+cuối,
             // model vẫn nhớ đã làm gì mà không phải gửi lại hàng chục nghìn ký tự mỗi bước.
             for (int i = 1; i < History.Count - 8; i++)
@@ -433,11 +446,47 @@ namespace VibeLor.Core
             }
         }
 
+        /// <summary>Gỡ dữ liệu ảnh (DataBase64) ở các tin user có ảnh cũ
+        /// hơn 2 tin user-có-ảnh gần nhất: model đã thấy ảnh ở lượt đó rồi,
+        /// gửi lại base64 mỗi bước chỉ đốt token + phình file session.
+        /// Giữ Name/Kind/SizeBytes để UI hiện placeholder và ApiClient gửi
+        /// dòng "[Ảnh đính kèm: ...]" thay thế. File text/code đính kèm
+        /// giữ nguyên (nhỏ, model có thể cần đọc lại).</summary>
+        private void StripOldImageData()
+        {
+            int imageMessagesSeen = 0;
+            for (int i = History.Count - 1; i >= 0; i--)
+            {
+                var m = History[i];
+                if (m.Role != "user" || m.Attachments == null) continue;
+                bool hasImage = false;
+                foreach (var att in m.Attachments)
+                    if (att != null && att.IsImage) { hasImage = true; break; }
+                if (!hasImage) continue;
+                imageMessagesSeen++;
+                if (imageMessagesSeen <= 2) continue;
+                foreach (var att in m.Attachments)
+                    if (att != null && att.IsImage) att.DataBase64 = null;
+            }
+        }
+
         private static int EstimateMessage(ChatMessage m)
         {
             int n = PromptBuilder.EstimateTokens(m.Content);
             if (m.ToolCalls != null)
                 foreach (var c in m.ToolCalls) n += PromptBuilder.EstimateTokens(c.ArgumentsJson) + 20;
+            if (m.Attachments != null)
+                foreach (var att in m.Attachments)
+                {
+                    if (att == null) continue;
+                    if (att.IsImage && !string.IsNullOrEmpty(att.DataBase64))
+                        n += 1200; // ước lượng token một ảnh vision cỡ vừa
+                    else
+                        // Text đính kèm gửi nguyên nội dung; ảnh đã gỡ/tắt
+                        // chỉ còn placeholder ngắn.
+                        n += PromptBuilder.EstimateTokens(
+                            AttachmentRules.TextBlockForModel(att)) + 10;
+                }
             return n;
         }
 

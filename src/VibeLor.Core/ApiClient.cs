@@ -435,7 +435,7 @@ namespace VibeLor.Core
                     {
                         var attempt = (JObject)payload.DeepClone();
                         string error;
-                        try { error = await StreamChatAttemptAsync(client, baseUrl, attempt, tracked, ct).ConfigureAwait(false); }
+                        try { error = await StreamChatAttemptAsync(client, baseUrl, attempt, messages, tracked, ct).ConfigureAwait(false); }
                         catch (Exception ex)
                         {
                             // Lỗi tạm thời (429/5xx/mạng/timeout chờ header) và CHƯA nhận chữ nào:
@@ -466,9 +466,10 @@ namespace VibeLor.Core
         /// <returns>null nếu stream xong; chuỗi lỗi nếu 403/404 để thử candidate kế.
         /// Lỗi khác (redirect, 400 sau retry, 401, 429, 5xx, mạng) throw luôn.</returns>
         private async Task<string> StreamChatAttemptAsync(HttpClient client, string baseUrl, JObject payload,
-            Action<StreamChunk> onChunk, CancellationToken ct)
+            List<ChatMessage> messages, Action<StreamChunk> onChunk, CancellationToken ct)
         {
             bool retried400 = false;
+            bool strippedImages = false;
             while (true)
             {
                 using (var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/chat/completions"))
@@ -497,21 +498,52 @@ namespace VibeLor.Core
                             if (!resp.IsSuccessStatusCode)
                             {
                                 string body = await ReadBodyCappedAsync(resp, ct).ConfigureAwait(false);
-                                // Provider từ chối reasoning_effort / tools: bỏ dần rồi thử lại 1 lần
-                                if (status == 400 && !retried400)
+                                // 400 trước khi stream bắt đầu nên chưa có chữ
+                                // nào phát ra: thử lại an toàn, không nhân đôi.
+                                // Hai cờ riêng (retried400 / strippedImages)
+                                // mỗi cờ dùng 1 lần nên tối đa 2 lần thử lại,
+                                // không vòng lặp vô hạn.
+                                if (status == 400)
                                 {
-                                    retried400 = true;
                                     bool changed = false;
-                                    foreach (var field in new[] { "reasoning_effort", "stream_options", "temperature" })
-                                        if (payload[field] != null &&
-                                            (body.IndexOf(field, StringComparison.OrdinalIgnoreCase) >= 0 || field == "reasoning_effort"))
-                                        { payload.Remove(field); changed = true; }
-                                    if (payload["tools"] != null &&
-                                        body.IndexOf("tool", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    bool bodyMentionsImage =
+                                        body.IndexOf("image", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        body.IndexOf("vision", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        body.IndexOf("multimodal", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        body.IndexOf("content", StringComparison.OrdinalIgnoreCase) >= 0;
+                                    // Ảnh là thủ phạm rõ (body nhắc image/
+                                    // vision/multimodal/content), hoặc đã thử
+                                    // bỏ reasoning/tools mà vẫn 400: gỡ ảnh
+                                    // thành placeholder rồi gửi lại. Body
+                                    // không nhắc ảnh ở lần 400 đầu thì giữ
+                                    // ảnh, thử bỏ reasoning/tools trước —
+                                    // tránh mất ảnh oan khi lỗi do field khác.
+                                    if (!strippedImages && PayloadHasImages(payload) &&
+                                        (bodyMentionsImage || retried400))
                                     {
-                                        payload.Remove("tools");
-                                        payload.Remove("tool_choice"); // không để tool_choice mồ côi
+                                        strippedImages = true;
+                                        payload["messages"] = BuildMessagesJson(messages, false);
                                         changed = true;
+                                        onChunk(new StreamChunk { Notice =
+                                            "Model/gateway từ chối ảnh đính kèm — đã tự gửi lại không kèm ảnh " +
+                                            "(ảnh thành dòng placeholder, file text/code đính kèm vẫn gửi). " +
+                                            "Đổi model vision hoặc tắt 'Gửi ảnh cho model' trong Cài đặt nếu lặp lại." });
+                                    }
+                                    // Provider từ chối reasoning_effort / tools: bỏ dần rồi thử lại
+                                    if (!retried400)
+                                    {
+                                        retried400 = true;
+                                        foreach (var field in new[] { "reasoning_effort", "stream_options", "temperature" })
+                                            if (payload[field] != null &&
+                                                (body.IndexOf(field, StringComparison.OrdinalIgnoreCase) >= 0 || field == "reasoning_effort"))
+                                            { payload.Remove(field); changed = true; }
+                                        if (payload["tools"] != null &&
+                                            body.IndexOf("tool", StringComparison.OrdinalIgnoreCase) >= 0)
+                                        {
+                                            payload.Remove("tools");
+                                            payload.Remove("tool_choice"); // không để tool_choice mồ côi
+                                            changed = true;
+                                        }
                                     }
                                     if (changed) continue;
                                 }
@@ -527,13 +559,57 @@ namespace VibeLor.Core
             }
         }
 
-        private JObject BuildPayload(List<ChatMessage> messages, JArray tools, int maxTokens, bool stream)
+        /// <summary>Dựng mảng messages gửi gateway. Tin có ảnh gửi được
+        /// (còn DataBase64 + sendImages bật) thì content là mảng phần tử
+        /// kiểu OpenAI vision: [{type:text,...},{type:image_url,...}];
+        /// file text/code đính kèm gộp vào phần text, ảnh không gửi được
+        /// (tắt gửi ảnh / dữ liệu đã gỡ khỏi lịch sử cũ) thành placeholder
+        /// text. Không có ảnh gửi được thì content là chuỗi như cũ để
+        /// gateway strict/model text-only không bị vỡ format.</summary>
+        public static JArray BuildMessagesJson(List<ChatMessage> messages, bool sendImages)
         {
             var arr = new JArray();
+            if (messages == null) return arr;
             foreach (var m in messages)
             {
+                if (m == null) continue;
                 var o = new JObject { ["role"] = m.Role };
-                o["content"] = m.Content ?? ""; // gateway strict bat buoc co field content
+                var text = new StringBuilder(m.Content ?? "");
+                var imageParts = new JArray();
+                if (m.Attachments != null)
+                    foreach (var att in m.Attachments)
+                    {
+                        if (att == null) continue;
+                        if (att.IsImage && sendImages && !string.IsNullOrEmpty(att.DataBase64))
+                        {
+                            imageParts.Add(new JObject
+                            {
+                                ["type"] = "image_url",
+                                ["image_url"] = new JObject
+                                {
+                                    ["url"] = "data:" + ImageMimeOf(att) +
+                                              ";base64," + att.DataBase64
+                                }
+                            });
+                        }
+                        else
+                        {
+                            if (text.Length > 0) text.Append("\n\n");
+                            text.Append(AttachmentRules.TextBlockForModel(att));
+                        }
+                    }
+                if (imageParts.Count > 0)
+                {
+                    var parts = new JArray();
+                    if (text.Length > 0)
+                        parts.Add(new JObject { ["type"] = "text", ["text"] = text.ToString() });
+                    foreach (var part in imageParts) parts.Add(part);
+                    o["content"] = parts;
+                }
+                else
+                {
+                    o["content"] = text.ToString(); // gateway strict bắt buộc có field content
+                }
                 if (m.ToolCallId != null) o["tool_call_id"] = m.ToolCallId;
                 if (m.ToolCalls != null && m.ToolCalls.Count > 0)
                 {
@@ -549,10 +625,44 @@ namespace VibeLor.Core
                 }
                 arr.Add(o);
             }
+            return arr;
+        }
+
+        // Mime ảnh để dựng data URL: ưu tiên MimeType đã lưu; thiếu thì
+        // ngửi tiền tố base64 (magic bytes mã hóa thành tiền tố cố định),
+        // cuối cùng mặc định png.
+        private static string ImageMimeOf(ChatAttachment att)
+        {
+            if (!string.IsNullOrWhiteSpace(att.MimeType)) return att.MimeType.Trim();
+            string b64 = att.DataBase64 ?? "";
+            if (b64.StartsWith("iVBOR")) return "image/png";
+            if (b64.StartsWith("/9j/")) return "image/jpeg";
+            if (b64.StartsWith("R0lGOD")) return "image/gif";
+            if (b64.StartsWith("UklGR")) return "image/webp";
+            if (b64.StartsWith("Qk")) return "image/bmp";
+            return "image/png";
+        }
+
+        private static bool PayloadHasImages(JObject payload)
+        {
+            var msgs = payload["messages"] as JArray;
+            if (msgs == null) return false;
+            foreach (var m in msgs)
+            {
+                var content = m["content"] as JArray;
+                if (content == null) continue;
+                foreach (var part in content)
+                    if ((string)part["type"] == "image_url") return true;
+            }
+            return false;
+        }
+
+        private JObject BuildPayload(List<ChatMessage> messages, JArray tools, int maxTokens, bool stream)
+        {
             var payload = new JObject
             {
                 ["model"] = _s.Model,
-                ["messages"] = arr,
+                ["messages"] = BuildMessagesJson(messages, _s.SendImagesToModel),
                 ["stream"] = stream,
                 ["temperature"] = _s.Temperature,
                 ["max_tokens"] = Math.Max(16, maxTokens)

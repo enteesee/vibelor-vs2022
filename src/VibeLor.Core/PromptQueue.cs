@@ -8,6 +8,10 @@ namespace VibeLor.Core
     {
         public string Id { get; internal set; }
         public string Text { get; internal set; }
+        /// <summary>Tệp đính kèm của mục này (không bao giờ null ở mục do
+        /// queue tạo; rỗng = không đính kèm). Text có thể rỗng khi có
+        /// đính kèm — Agent tự dùng câu mặc định khi chạy.</summary>
+        public List<ChatAttachment> Attachments { get; internal set; }
     }
 
     /// <summary>
@@ -40,12 +44,19 @@ namespace VibeLor.Core
         public string EditingId { get; private set; }
 
         /// <summary>Thêm vào cuối hàng đợi. Trả về mục đã thêm, hoặc null khi
-        /// tin trống / hàng đợi đã đầy (MaxItems) — caller giữ nguyên chữ trong
-        /// ô nhập và báo rõ, không nuốt tin.</summary>
-        public QueuedPrompt Enqueue(string text)
+        /// tin trống không kèm tệp / hàng đợi đã đầy (MaxItems) — caller giữ
+        /// nguyên chữ + đính kèm trong ô nhập và báo rõ, không nuốt tin.
+        /// Đính kèm được clone: draft UI sửa/xóa sau đó không đụng queue.</summary>
+        public QueuedPrompt Enqueue(string text, List<ChatAttachment> attachments = null)
         {
-            if (string.IsNullOrWhiteSpace(text) || IsFull) return null;
-            var item = new QueuedPrompt { Id = Guid.NewGuid().ToString("N"), Text = text.Trim() };
+            var cloned = AttachmentRules.CloneList(attachments);
+            if ((string.IsNullOrWhiteSpace(text) && cloned.Count == 0) || IsFull) return null;
+            var item = new QueuedPrompt
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Text = (text ?? "").Trim(),
+                Attachments = cloned
+            };
             _items.Add(item);
             return item;
         }
@@ -108,9 +119,11 @@ namespace VibeLor.Core
             return item.Text;
         }
 
-        /// <summary>Lưu bản sửa vào đúng vị trí cũ. Nội dung trống = xóa mục
-        /// (sửa thành rỗng thì không còn gì để chạy). Trả về false khi không
-        /// có mục nào đang sửa.</summary>
+        /// <summary>Lưu bản sửa vào đúng vị trí cũ, giữ nguyên đính kèm của
+        /// mục. Nội dung trống = xóa mục (sửa thành rỗng thì không còn gì
+        /// để chạy). Trả về false khi không có mục nào đang sửa. Muốn sửa
+        /// cả đính kèm (kể cả text rỗng mà vẫn giữ tệp) dùng overload
+        /// CommitEdit(text, attachments).</summary>
         public bool CommitEdit(string text)
         {
             if (EditingId == null) return false;
@@ -123,17 +136,42 @@ namespace VibeLor.Core
             return true;
         }
 
+        /// <summary>Lưu bản sửa kèm danh sách đính kèm MỚI (clone, draft UI
+        /// sửa tiếp không đụng queue; null/rỗng = không còn đính kèm).
+        /// Text trống mà còn đính kèm thì giữ mục; trống cả hai = xóa mục.
+        /// Trả về false khi không có mục nào đang sửa.</summary>
+        public bool CommitEdit(string text, List<ChatAttachment> attachments)
+        {
+            if (EditingId == null) return false;
+            string id = EditingId;
+            EditingId = null;
+            var cloned = AttachmentRules.CloneList(attachments);
+            if (string.IsNullOrWhiteSpace(text) && cloned.Count == 0) { Remove(id); return true; }
+            var item = Find(id);
+            if (item == null) return false;
+            item.Text = (text ?? "").Trim();
+            item.Attachments = cloned;
+            return true;
+        }
+
         public void CancelEdit()
         {
             EditingId = null;
         }
 
         /// <summary>Đẩy lại đầu hàng đợi khi lượt chưa khởi động được (chưa
-        /// cấu hình API): mục đã dequeue không bị mất.</summary>
-        public bool RequeueFront(string text)
+        /// cấu hình API): mục đã dequeue không bị mất, đính kèm clone theo
+        /// (text trống mà có đính kèm vẫn đẩy lại được).</summary>
+        public bool RequeueFront(string text, List<ChatAttachment> attachments = null)
         {
-            if (string.IsNullOrWhiteSpace(text) || IsFull) return false;
-            _items.Insert(0, new QueuedPrompt { Id = Guid.NewGuid().ToString("N"), Text = text.Trim() });
+            var cloned = AttachmentRules.CloneList(attachments);
+            if ((string.IsNullOrWhiteSpace(text) && cloned.Count == 0) || IsFull) return false;
+            _items.Insert(0, new QueuedPrompt
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Text = (text ?? "").Trim(),
+                Attachments = cloned
+            });
             return true;
         }
 

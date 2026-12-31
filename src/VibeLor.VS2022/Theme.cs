@@ -30,6 +30,10 @@ namespace VibeLor.VS2022
         public static readonly Brush DiffAddBg = FrozenA(0x2E, 0x2E, 0xA0, 0x43);
         public static readonly Brush DiffDelBg = FrozenA(0x2E, 0xE5, 0x48, 0x4D);
         public static readonly Brush AccentSoftBg = FrozenA(0x26, 0x2B, 0x72, 0xE6);
+        // Nền thẻ tin nhắn của người dùng: tint accent RẤT nhạt (8%) trên nền
+        // chính — đủ để quét mắt phân biệt lượt của mình, không còn là hộp
+        // sáng nổi hẳn lên gây rối mắt ở theme tối (user chốt 31/12/2026).
+        public static readonly Brush UserCardBg = FrozenA(0x14, 0x2B, 0x72, 0xE6);
         // Nền tint mềm theo trạng thái cho badge/pill (thông báo vàng, lỗi đỏ,
         // xong xanh) — badge phải cùng họ màu với chấm trạng thái, không để
         // badge xanh accent lạc tông trên thẻ lỗi/thông báo (rà soát màu 30/12/2026).
@@ -45,6 +49,9 @@ namespace VibeLor.VS2022
         public static readonly SolidColorBrush SurfaceBrush = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x30));
         public static readonly SolidColorBrush SurfaceAltBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3E));
         public static readonly SolidColorBrush BorderSoftBrush = new SolidColorBrush(Color.FromRgb(0x45, 0x45, 0x4A));
+        // Viền mảnh mờ cho thẻ/code block: chỉ gợi đường biên, không vẽ khung
+        // sáng quanh mọi khối nội dung như BorderSoftBrush cũ.
+        public static readonly SolidColorBrush BorderFaintBrush = new SolidColorBrush(Color.FromRgb(0x38, 0x38, 0x3C));
         public static readonly SolidColorBrush MutedBrush = new SolidColorBrush(Color.FromRgb(0xA8, 0xA8, 0xAD));
         public static readonly SolidColorBrush CodeBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x22));
 
@@ -74,19 +81,24 @@ namespace VibeLor.VS2022
                 var black = Color.FromRgb(0x00, 0x00, 0x00);
                 if (lum < 0.5)
                 {
-                    // Theme tối: thẻ sáng hơn nền một nấc, input sáng hơn nữa, code tối hơn.
-                    SurfaceBrush.Color = Blend(bg, white, 0.055);
-                    SurfaceAltBrush.Color = Blend(bg, white, 0.11);
-                    BorderSoftBrush.Color = Blend(bg, white, 0.20);
+                    // Theme tối: bề mặt chỉ sáng hơn nền một nấc RẤT nhẹ (bản cũ
+                    // SurfaceAlt +11% + viền +20% làm mọi thẻ thành hộp sáng
+                    // rối mắt); phân biệt vai trò bằng nhãn màu + khoảng cách.
+                    SurfaceBrush.Color = Blend(bg, white, 0.04);
+                    SurfaceAltBrush.Color = Blend(bg, white, 0.075);
+                    BorderSoftBrush.Color = Blend(bg, white, 0.14);
+                    BorderFaintBrush.Color = Blend(bg, white, 0.08);
                     MutedBrush.Color = Blend(bg, white, 0.58);
                     CodeBrush.Color = Blend(bg, black, 0.35);
                 }
                 else
                 {
-                    // Theme sáng: thẻ trắng nổi, input xám rất nhẹ, viền xám nhạt.
-                    SurfaceBrush.Color = Blend(bg, white, 0.75);
-                    SurfaceAltBrush.Color = Blend(bg, black, 0.045);
-                    BorderSoftBrush.Color = Blend(bg, black, 0.18);
+                    // Theme sáng: thẻ gần trắng nhưng không chói, input xám rất
+                    // nhẹ, viền xám nhạt mảnh.
+                    SurfaceBrush.Color = Blend(bg, white, 0.5);
+                    SurfaceAltBrush.Color = Blend(bg, black, 0.04);
+                    BorderSoftBrush.Color = Blend(bg, black, 0.13);
+                    BorderFaintBrush.Color = Blend(bg, black, 0.08);
                     MutedBrush.Color = Blend(bg, black, 0.52);
                     CodeBrush.Color = Blend(bg, black, 0.07);
                 }
@@ -542,13 +554,14 @@ namespace VibeLor.VS2022
             };
         }
 
-        /// <summary>Dấu × xóa vector nhỏ cho mục hàng đợi.</summary>
-        public static Path CloseIcon()
+        /// <summary>Dấu × xóa vector nhỏ (mục hàng đợi, gỡ đính kèm, đóng
+        /// hướng dẫn). stroke tùy chọn cho nút × trắng trên thumbnail ảnh.</summary>
+        public static Path CloseIcon(Brush stroke = null)
         {
             return new Path
             {
                 Data = Geometry.Parse("M3,3 L11,11 M11,3 L3,11"),
-                Stroke = MutedBrush,
+                Stroke = stroke ?? MutedBrush,
                 StrokeThickness = 1.5,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
@@ -889,8 +902,10 @@ namespace VibeLor.VS2022
 
         // ---------- Thẻ ----------
 
-        /// <summary>Thẻ tin nhắn/section: bo góc 10, nền + viền đúng theo theme VS.
-        /// Không dùng DropShadowEffect để giữ chữ ClearType sắc nét và cuộn mượt ở chat dài.</summary>
+        /// <summary>Thẻ section/composer/dialog: bo góc 12, nền nổi nhẹ + viền
+        /// mảnh mờ theo theme VS. KHÔNG dùng cho tin nhắn chat (xem
+        /// MessageCard trong suốt) — hộp sáng quanh từng tin nhắn gây rối mắt.
+        /// Không dùng DropShadowEffect để giữ chữ ClearType sắc nét và cuộn mượt.</summary>
         public static Border Card()
         {
             var border = new Border
@@ -901,23 +916,45 @@ namespace VibeLor.VS2022
                 Margin = new Thickness(12, 5, 12, 5),
                 SnapsToDevicePixels = true,
                 Background = SurfaceBrush,
-                BorderBrush = BorderSoftBrush
+                BorderBrush = BorderFaintBrush
             };
             return border;
         }
 
-        /// <summary>Thẻ có thanh màu dọc bên trái (tool card / lỗi / hệ thống).</summary>
+        /// <summary>Thẻ tin nhắn chat TRONG SUỐT: hòa hẳn vào nền tool window
+        /// (đúng màu nền ở mọi theme tối/sáng/blue nên tương phản chữ giữ
+        /// nguyên), không viền, không hộp sáng. Vai trò phân biệt bằng
+        /// RoleHeader (avatar + nhãn màu) và khoảng cách giữa các lượt;
+        /// code block/diff bên trong vẫn có nền code nhẹ riêng để tách.</summary>
+        public static Border MessageCard()
+        {
+            return new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(2, 4, 2, 4),
+                Margin = new Thickness(12, 5, 12, 5),
+                SnapsToDevicePixels = true,
+                Background = Brushes.Transparent,
+                BorderBrush = Brushes.Transparent
+            };
+        }
+
+        /// <summary>Dòng thông báo/lỗi trong chat: nền trong suốt như
+        /// MessageCard, chỉ còn thanh màu dọc mảnh 2px bên trái + chấm/nhãn
+        /// màu trong nội dung để nhận diện — không hộp sáng, không viền.</summary>
         public static Border AccentCard(Brush bar)
         {
-            var outer = Card();
+            var outer = MessageCard();
             outer.Padding = new Thickness(0);
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var strip = new Border
             {
                 Background = bar,
-                CornerRadius = new CornerRadius(9, 0, 0, 9)
+                CornerRadius = new CornerRadius(1),
+                Opacity = 0.75
             };
             Grid.SetColumn(strip, 0);
             grid.Children.Add(strip);
@@ -929,7 +966,7 @@ namespace VibeLor.VS2022
         public static void SetAccentCardContent(Border card, UIElement content)
         {
             var grid = (Grid)card.Child;
-            var host = new Border { Padding = new Thickness(11, 8, 12, 9), Child = content };
+            var host = new Border { Padding = new Thickness(9, 3, 2, 3), Child = content };
             Grid.SetColumn(host, 1);
             grid.Children.Add(host);
         }

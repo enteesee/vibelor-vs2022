@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.IO;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using VibeLor.Core;
@@ -37,6 +41,26 @@ namespace VibeLor.VS2022
         private TextBox _input;
         private TextBlock _placeholder;
         private WrapPanel _mentionBar;
+        // Đính kèm ảnh/file text của bản nháp đang soạn (khay chip trên ô
+        // nhập). Gửi/queue xong mới xóa; queue đầy thì giữ nguyên cả chữ
+        // lẫn đính kèm. Sửa mục hàng đợi thì đính kèm nháp được cất tạm
+        // (_stashedDraftAttachments) và trả lại khi lưu/hủy/xóa mục đang sửa.
+        private WrapPanel _attachBar;
+        private TextBlock _attachHint;
+        private Border _inputCard;
+        private readonly List<ChatAttachment> _draftAttachments = new List<ChatAttachment>();
+        private List<ChatAttachment> _stashedDraftAttachments;
+        private bool _welcomeDismissed; // đóng hướng dẫn: không hiện lại trong phiên, chat mới hiện lại bản gọn
+        private Border _welcomeCard;
+        private static readonly Brush ChipCloseBg = FrozenBrush(Color.FromArgb(0xB8, 0x14, 0x14, 0x18));
+        private static readonly Brush ViewerBg = FrozenBrush(Color.FromRgb(0x14, 0x14, 0x16));
+
+        private static Brush FrozenBrush(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
         // Hàng đợi tin nhắn: AI đang xử lý mà gửi tiếp thì vào queue, hiện
         // ngay trên ô nhập (mỗi mục 1 dòng đầu, sửa/xóa/đẩy lên đầu được),
         // lượt xong tự chạy mục tiếp theo; Dừng/lỗi thì queue tạm dừng chờ
@@ -252,10 +276,16 @@ namespace VibeLor.VS2022
             // → ô nhập tự giãn → vạch ngăn mảnh → toolbar trong thẻ: nút @ /,
             // pill model/chế độ/duyệt, nút gửi tròn góc phải. Không dòng hint
             // thừa (gợi ý nằm ở placeholder + tooltip từng nút). -----
-            var inputCard = Theme.Card();
+            var inputCard = _inputCard = Theme.Card();
             inputCard.Margin = new Thickness(10, 4, 10, 2);
             inputCard.Padding = new Thickness(12, 10, 12, 8);
             inputCard.CornerRadius = new CornerRadius(16);
+            // Kéo-thả file/ảnh từ Explorer thả vào thẻ composer là đính kèm
+            // luôn (viền accent báo chỗ thả được).
+            inputCard.AllowDrop = true;
+            inputCard.PreviewDragOver += OnComposerDragOver;
+            inputCard.PreviewDragLeave += OnComposerDragLeave;
+            inputCard.PreviewDrop += OnComposerDrop;
             var inputStack = new StackPanel();
 
             // Khay hàng đợi ngay trên ô nhập: header "Hàng đợi (n)" + Tiếp tục
@@ -315,6 +345,21 @@ namespace VibeLor.VS2022
             _queueTray.Child = queueStack;
             inputStack.Children.Add(_queueTray);
 
+            // Khay đính kèm: chip thumbnail ảnh / chip file text, trên hàng
+            // mention + ô nhập; rỗng thì ẩn hẳn không tốn chiều cao. Dòng
+            // hint vision chỉ hiện khi có ảnh (model/gateway có nhận không).
+            _attachBar = new WrapPanel
+            {
+                Margin = new Thickness(0, 0, 0, 2),
+                Visibility = Visibility.Collapsed
+            };
+            inputStack.Children.Add(_attachBar);
+            _attachHint = Theme.Text("", 10.5, false, true);
+            _attachHint.LineHeight = 14;
+            _attachHint.Margin = new Thickness(2, 0, 0, 7);
+            _attachHint.Visibility = Visibility.Collapsed;
+            inputStack.Children.Add(_attachHint);
+
             _mentionBar = new WrapPanel
             {
                 Margin = new Thickness(0, 0, 0, 7),
@@ -330,9 +375,11 @@ namespace VibeLor.VS2022
             _input.Padding = new Thickness(2, 3, 2, 3);
             _input.BorderThickness = new Thickness(0);
             _input.Background = Brushes.Transparent;
-            _input.ToolTip = "Enter gửi · Shift+Enter xuống dòng · @duong/dan/file đính kèm ngữ cảnh · /fix /test /review /explain /comment";
+            _input.ToolTip = "Enter gửi · Shift+Enter xuống dòng · Ctrl+V dán ảnh/file · kéo-thả file vào đây để đính kèm · @duong/dan/file đính kèm ngữ cảnh · /fix /test /review /explain /comment";
             _input.TextChanged += (s, e) => UpdateInputState();
             _input.PreviewKeyDown += OnInputPreviewKeyDown;
+            // Chuột phải > Paste cũng phải ăn ảnh/file như Ctrl+V.
+            DataObject.AddPastingHandler(_input, OnInputPasting);
             _input.GotKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.Accent;
             _input.LostKeyboardFocus += (s, e) => inputCard.BorderBrush = Theme.BorderSoftBrush;
             inputHost.Children.Add(_input);
@@ -365,6 +412,17 @@ namespace VibeLor.VS2022
                 VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, 4, 0)
             };
+            var attachBtn = Theme.GhostButton("+");
+            attachBtn.Width = 24;
+            attachBtn.Height = 28;
+            attachBtn.Padding = new Thickness(0);
+            attachBtn.Margin = new Thickness(0, 0, 2, 0);
+            attachBtn.FontSize = 15;
+            attachBtn.FontWeight = FontWeights.SemiBold;
+            attachBtn.Foreground = Theme.MutedBrush;
+            attachBtn.ToolTip = "Đính kèm ảnh/file text (hoặc Ctrl+V dán ảnh chụp màn hình, kéo-thả file vào ô nhập)";
+            attachBtn.Click += (s, e) => OpenAttachPicker();
+            quickButtons.Children.Add(attachBtn);
             var mentionBtn = Theme.GhostButton("@");
             mentionBtn.Width = 24;
             mentionBtn.Height = 28;
@@ -512,6 +570,12 @@ namespace VibeLor.VS2022
                 EditQueueItem(_queue.Items[_queue.Count - 1].Id);
                 return;
             }
+            // Ctrl+V có ảnh/file trong clipboard thì đính kèm thay vì dán
+            // chữ; chỉ có text thì để TextBox dán bình thường.
+            if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (TryPasteAttachments()) { e.Handled = true; return; }
+            }
             if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
             {
                 e.Handled = true;
@@ -522,7 +586,8 @@ namespace VibeLor.VS2022
         /// <summary>Gửi từ ô nhập: đang sửa mục hàng đợi thì lưu bản sửa; đang
         /// xử lý thì tin vào hàng đợi; rảnh thì chạy ngay (kể cả khi hàng đợi
         /// đang tạm dừng — tin mới chạy trước để chấn chỉnh, queue cũ chờ
-        /// bấm Tiếp tục).</summary>
+        /// bấm Tiếp tục). Chữ trống mà có đính kèm vẫn gửi được (Core tự
+        /// đặt câu mặc định cho model).</summary>
         private void SubmitInput()
         {
             if (_queue.EditingId != null)
@@ -531,32 +596,47 @@ namespace VibeLor.VS2022
                 return;
             }
             string task = PromptShortcuts.Expand(_input.Text.Trim());
-            if (task.Length == 0) return;
+            if (task.Length == 0 && _draftAttachments.Count == 0) return;
+            var attachments = AttachmentRules.CloneList(_draftAttachments);
             if (_cts != null)
             {
-                EnqueuePrompt(task);
+                // Queue đầy thì EnqueuePrompt trả false: giữ nguyên chữ +
+                // đính kèm trong ô nhập, không nuốt tin.
+                if (EnqueuePrompt(task, attachments)) ClearDraftAttachments();
                 return;
             }
             _input.Text = "";
-            FireAndObserve(RunLoopAsync(task));
+            ClearDraftAttachments();
+            FireAndObserve(RunLoopAsync(task, attachments));
+        }
+
+        private void ClearDraftAttachments()
+        {
+            if (_draftAttachments.Count == 0) { RefreshAttachBar(); return; }
+            _draftAttachments.Clear();
+            RefreshAttachBar();
+            UpdateInputState();
         }
 
         /// <summary>Đưa tin vào hàng đợi khi đang xử lý. Đầy (10) thì giữ nguyên
-        /// chữ trong ô nhập + báo rõ, không nuốt tin.</summary>
-        private void EnqueuePrompt(string task, bool clearInput = true)
+        /// chữ + đính kèm trong ô nhập + báo rõ, không nuốt tin. Trả về true
+        /// khi đã vào hàng đợi (caller mới được xóa draft đính kèm).</summary>
+        private bool EnqueuePrompt(string task, List<ChatAttachment> attachments = null,
+            bool clearInput = true)
         {
-            var item = _queue.Enqueue(task);
+            var item = _queue.Enqueue(task, attachments);
             if (item == null)
             {
                 SetStatus("Hàng đợi đã đầy (" + PromptQueue.MaxItems + "/" + PromptQueue.MaxItems +
                     ") — chờ lượt hiện tại xong hoặc xóa bớt mục.", Theme.Warning);
-                return;
+                return false;
             }
             if (clearInput) _input.Text = "";
             RefreshQueueTray();
             UpdateInputState();
             SetStatus("Đã vào hàng đợi (#" + _queue.Count + ") — chạy sau lượt hiện tại, sửa/xóa ngay trên ô nhập.", Theme.Accent);
             if (clearInput) _input.Focus();
+            return true;
         }
 
         /// <summary>Dựng lại khay hàng đợi trên ô nhập: header trạng thái +
@@ -614,12 +694,24 @@ namespace VibeLor.VS2022
 
                 int extraLines;
                 string preview = PromptQueue.FirstLinePreview(item.Text, 90, out extraLines);
+                int attachCount = item.Attachments != null ? item.Attachments.Count : 0;
+                if (preview.Length == 0 && attachCount > 0) preview = "(chỉ đính kèm)";
                 if (extraLines > 0) preview += "  (+" + extraLines + " dòng)";
+                if (attachCount > 0) preview += "  · " + attachCount + " đính kèm";
                 var label = Theme.Text(preview, 12);
                 label.TextWrapping = TextWrapping.NoWrap;
                 label.TextTrimming = TextTrimming.CharacterEllipsis;
                 label.VerticalAlignment = VerticalAlignment.Center;
-                label.ToolTip = item.Text.Length > 600 ? item.Text.Substring(0, 600) + "…" : item.Text;
+                string tip = item.Text.Length > 600 ? item.Text.Substring(0, 600) + "…" : item.Text;
+                if (attachCount > 0)
+                {
+                    var names = new List<string>();
+                    foreach (var att in item.Attachments)
+                        names.Add(att != null && !string.IsNullOrEmpty(att.Name) ? att.Name : "(không tên)");
+                    tip = (tip.Length > 0 ? tip + "\n" : "") +
+                          "Đính kèm: " + string.Join(", ", names.ToArray());
+                }
+                label.ToolTip = tip;
                 Grid.SetColumn(label, 1);
                 grid.Children.Add(label);
 
@@ -657,23 +749,32 @@ namespace VibeLor.VS2022
             }
         }
 
-        /// <summary>Sửa một mục hàng đợi: nội dung hiện trong ô nhập prompt,
-        /// bản nháp đang gõ dở được cất tạm và trả lại nguyên vẹn khi lưu/hủy
-        /// — không hỏi popup, không mất chữ.</summary>
+        /// <summary>Sửa một mục hàng đợi: nội dung + đính kèm của mục hiện
+        /// trong ô nhập/khay chip, bản nháp đang gõ dở (chữ + đính kèm) được
+        /// cất tạm và trả lại nguyên vẹn khi lưu/hủy/xóa mục đang sửa —
+        /// không hỏi popup, không mất chữ, không mất file đã đính kèm.</summary>
         private void EditQueueItem(string id)
         {
             if (_queue.EditingId == id) { _input.Focus(); return; }
+            var item = _queue.Find(id);
+            if (item == null) return;
             if (_queue.EditingId != null)
             {
-                // Đang sửa mục khác: lưu bản sửa hiện tại trước khi chuyển.
-                _queue.CommitEdit(PromptShortcuts.Expand(_input.Text.Trim()));
+                // Đang sửa mục khác: lưu bản sửa hiện tại (kèm đính kèm)
+                // trước khi chuyển; nháp gốc vẫn đang cất tạm, giữ nguyên.
+                _queue.CommitEdit(PromptShortcuts.Expand(_input.Text.Trim()),
+                    AttachmentRules.CloneList(_draftAttachments));
             }
             else
             {
                 _stashedDraft = _input.Text;
+                _stashedDraftAttachments = AttachmentRules.CloneList(_draftAttachments);
             }
             string text = _queue.BeginEdit(id);
             if (text == null) return;
+            _draftAttachments.Clear();
+            _draftAttachments.AddRange(AttachmentRules.CloneList(item.Attachments));
+            RefreshAttachBar();
             _input.Text = text;
             RefreshQueueTray();
             UpdateInputState();
@@ -684,11 +785,12 @@ namespace VibeLor.VS2022
         private void CommitQueueEdit()
         {
             string edited = PromptShortcuts.Expand(_input.Text.Trim());
-            _queue.CommitEdit(edited);
+            var attachments = AttachmentRules.CloneList(_draftAttachments);
+            _queue.CommitEdit(edited, attachments);
             RestoreStashedDraft();
             RefreshQueueTray();
             UpdateInputState();
-            SetStatus(edited.Length == 0
+            SetStatus(edited.Length == 0 && attachments.Count == 0
                 ? "Đã xóa mục hàng đợi (sửa thành rỗng)."
                 : "Đã lưu bản sửa vào hàng đợi.", Theme.Success);
             // Rảnh + queue không tạm dừng (vd sửa mục đầu lúc queue chờ chạy):
@@ -707,6 +809,11 @@ namespace VibeLor.VS2022
 
         private void RestoreStashedDraft()
         {
+            _draftAttachments.Clear();
+            if (_stashedDraftAttachments != null)
+                _draftAttachments.AddRange(_stashedDraftAttachments);
+            _stashedDraftAttachments = null;
+            RefreshAttachBar();
             _input.Text = _stashedDraft ?? "";
             _stashedDraft = null;
             _input.Focus();
@@ -749,7 +856,7 @@ namespace VibeLor.VS2022
             if (_queue.TryDequeueNext(out next))
             {
                 RefreshQueueTray();
-                FireAndObserve(RunLoopAsync(next.Text));
+                FireAndObserve(RunLoopAsync(next.Text, next.Attachments));
             }
         }
 
@@ -810,6 +917,621 @@ namespace VibeLor.VS2022
             _input.CaretIndex = Math.Min(1, _input.Text.Length);
         }
 
+        // ---------- Đính kèm ảnh/file text (nút + / Ctrl+V / kéo-thả) ----------
+
+        /// <summary>Nút + ở composer: chọn nhiều file một lúc, thêm từng file
+        /// qua AttachmentRules; file lỗi gom thành một dòng trạng thái cảnh
+        /// báo (tooltip giữ đủ chi tiết), không popup chặn tay.</summary>
+        private void OpenAttachPicker()
+        {
+            const string imageFilter = "*.png;*.jpg;*.jpeg;*.gif;*.bmp;*.webp";
+            const string textFilter =
+                "*.txt;*.md;*.log;*.json;*.xml;*.xaml;*.cs;*.csproj;*.sln;*.config;" +
+                "*.props;*.targets;*.cpp;*.h;*.c;*.hpp;*.java;*.py;*.js;*.ts;*.tsx;" +
+                "*.jsx;*.html;*.css;*.csv;*.ini;*.yml;*.yaml;*.toml;*.sh;*.ps1;*.bat;*.sql";
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Đính kèm ảnh / file text",
+                Multiselect = true,
+                CheckFileExists = true,
+                Filter = "Ảnh và file text/code|" + imageFilter + ";" + textFilter +
+                         "|Ảnh|" + imageFilter +
+                         "|File text/code|" + textFilter +
+                         "|Tất cả file|*.*"
+            };
+            var owner = Window.GetWindow(this);
+            bool? picked = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (picked == true) AddAttachmentFiles(dlg.FileNames);
+            if (_input != null) _input.Focus();
+        }
+
+        /// <summary>Thêm các file trên đĩa vào draft đính kèm (dùng chung cho
+        /// nút +, dán file từ clipboard, kéo-thả). Trả về số file thêm được.</summary>
+        private int AddAttachmentFiles(IEnumerable<string> paths)
+        {
+            var errors = new List<string>();
+            int added = 0;
+            if (paths != null)
+            {
+                foreach (string path in paths)
+                {
+                    if (string.IsNullOrWhiteSpace(path)) continue;
+                    try
+                    {
+                        string error;
+                        var att = AttachmentRules.FromFile(path, out error);
+                        if (att == null)
+                            errors.Add(error ?? ("Không đính kèm được \"" +
+                                System.IO.Path.GetFileName(path) + "\"."));
+                        else if (TryAddDraft(att, errors)) added++;
+                    }
+                    catch (Exception ex)
+                    {
+                        errors.Add("Không đính kèm được \"" + System.IO.Path.GetFileName(path) +
+                            "\": " + ex.Message);
+                    }
+                }
+            }
+            ReportAttachResult(added, errors);
+            return added;
+        }
+
+        private bool TryAddDraft(ChatAttachment att, List<string> errors)
+        {
+            string error = AttachmentRules.TryAdd(_draftAttachments, att);
+            if (error != null) { errors.Add(error); return false; }
+            return true;
+        }
+
+        /// <summary>Báo kết quả đính kèm một dòng ở thanh trạng thái: lỗi gom
+        /// hết vào một dòng warning (tooltip xem đủ), thành công báo số lượng
+        /// + bước tiếp theo tùy trạng thái (đang sửa queue / đang chạy).</summary>
+        private void ReportAttachResult(int added, List<string> errors)
+        {
+            if (added > 0) RefreshAttachBar();
+            UpdateInputState();
+            if (errors != null && errors.Count > 0)
+            {
+                SetStatus("Không đính kèm được " + errors.Count + " tệp: " +
+                    string.Join(" · ", errors.ToArray()), Theme.Warning);
+            }
+            else if (added > 0)
+            {
+                string next = _queue.EditingId != null
+                    ? "Enter để lưu vào mục hàng đợi đang sửa."
+                    : _cts != null
+                        ? "Enter để đưa vào hàng đợi cùng tin nhắn."
+                        : "gõ mô tả rồi Enter, hoặc gửi luôn.";
+                SetStatus("Đã đính kèm " + added + " tệp (" + _draftAttachments.Count +
+                    "/" + AttachmentRules.MaxCount + ") — " + next, Theme.Success);
+            }
+        }
+
+        /// <summary>Dựng lại khay chip đính kèm trên ô nhập. Chỉ gọi khi thêm/
+        /// gỡ/nạp đính kèm (không gọi mỗi phím gõ để khỏi giải mã thumbnail
+        /// lại); dòng hint vision làm mới riêng ở RefreshAttachHint.</summary>
+        private void RefreshAttachBar()
+        {
+            if (_attachBar == null) return;
+            _attachBar.Children.Clear();
+            foreach (var att in _draftAttachments)
+            {
+                if (att == null) continue;
+                _attachBar.Children.Add(att.IsImage
+                    ? BuildImageThumb(att, true, true)
+                    : TextFileChip(att, true));
+            }
+            _attachBar.Visibility = _attachBar.Children.Count > 0
+                ? Visibility.Visible : Visibility.Collapsed;
+            RefreshAttachHint();
+        }
+
+        /// <summary>Dòng hint dưới khay khi có ảnh: nói thẳng model có thấy
+        /// ảnh không theo cài đặt + heuristic tên model, để người dùng không
+        /// tưởng ảnh đã được model xem khi thực ra bị bỏ qua.</summary>
+        private void RefreshAttachHint()
+        {
+            if (_attachHint == null) return;
+            bool hasImage = false;
+            foreach (var att in _draftAttachments)
+                if (att != null && att.IsImage) { hasImage = true; break; }
+            if (!hasImage)
+            {
+                _attachHint.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _attachHint.Text = _settings != null && !_settings.SendImagesToModel
+                ? "Đang tắt gửi ảnh cho model trong Cài đặt — ảnh chỉ hiện ở đây, model không thấy."
+                : AttachmentRules.ModelLikelyVision(_settings != null ? _settings.Model : null)
+                    ? "Ảnh gửi kèm dạng vision cho model."
+                    : "Ảnh sẽ gửi dạng vision — model không hỗ trợ thì VibeLor tự bỏ ảnh và báo.";
+            _attachHint.Visibility = Visibility.Visible;
+        }
+
+        private void RemoveDraftAttachment(ChatAttachment att)
+        {
+            _draftAttachments.Remove(att);
+            RefreshAttachBar();
+            UpdateInputState();
+            if (_input != null) _input.Focus();
+        }
+
+        private static string AttachmentTooltip(ChatAttachment att)
+        {
+            string tip = string.IsNullOrEmpty(att.Name) ? "(không tên)" : att.Name;
+            if (att.Width > 0 && att.Height > 0)
+                tip += " · " + att.Width + "×" + att.Height;
+            tip += " · " + AttachmentRules.FormatSize(att.SizeBytes);
+            return tip;
+        }
+
+        /// <summary>Thumbnail ảnh bo góc: draft 52x52 cắt đầy khung (kèm nút ×
+        /// góc trên-phải), thẻ user cao tối đa ~110px giữ tỉ lệ. Bấm vào xem
+        /// lớn. Ảnh WPF không giải mã được (vd WebP) hiện ô placeholder chữ
+        /// "Ảnh" thay vì vỡ layout — dữ liệu vẫn gửi cho model bình thường.</summary>
+        private UIElement BuildImageThumb(ChatAttachment att, bool square, bool removable)
+        {
+            EnsureImageSize(att);
+            var border = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1),
+                Background = Theme.SurfaceAltBrush,
+                BorderBrush = Theme.BorderFaintBrush,
+                Cursor = Cursors.Hand,
+                ToolTip = AttachmentTooltip(att) + " — bấm xem lớn",
+                SnapsToDevicePixels = true
+            };
+            ApplyRoundedClip(border, 9);
+            int decodeWidth = square ? 156 : 480;
+            if (att.Width > 0) decodeWidth = Math.Min(decodeWidth, att.Width);
+            var bitmap = DecodeImage(att.DataBase64, decodeWidth);
+            if (bitmap != null)
+            {
+                var image = new Image
+                {
+                    Source = bitmap,
+                    Stretch = square ? Stretch.UniformToFill : Stretch.Uniform
+                };
+                if (square) { image.Width = 52; image.Height = 52; }
+                else { image.MaxWidth = 240; image.MaxHeight = 110; }
+                border.Child = image;
+            }
+            else
+            {
+                if (square) { border.Width = 52; border.Height = 52; }
+                var label = Theme.Text("Ảnh", 11, true, true);
+                label.HorizontalAlignment = HorizontalAlignment.Center;
+                label.VerticalAlignment = VerticalAlignment.Center;
+                label.Margin = new Thickness(10, 6, 10, 6);
+                border.Child = label;
+            }
+            border.MouseLeftButtonUp += (s2, e2) =>
+            {
+                ShowImageViewer(att);
+                e2.Handled = true;
+            };
+            if (!removable)
+            {
+                border.Margin = new Thickness(0, 0, 6, 6);
+                border.VerticalAlignment = VerticalAlignment.Top;
+                return border;
+            }
+            var host = new Grid
+            {
+                Width = 52,
+                Height = 52,
+                Margin = new Thickness(0, 0, 6, 6),
+                VerticalAlignment = VerticalAlignment.Top
+            };
+            host.Children.Add(border);
+            var close = Theme.Button("");
+            close.Content = Theme.CloseIcon(Brushes.White);
+            close.Width = 18;
+            close.Height = 18;
+            close.Padding = new Thickness(0);
+            close.Margin = new Thickness(0, 3, 3, 0);
+            close.HorizontalAlignment = HorizontalAlignment.Right;
+            close.VerticalAlignment = VerticalAlignment.Top;
+            close.Background = ChipCloseBg;
+            close.BorderBrush = Brushes.Transparent;
+            close.BorderThickness = new Thickness(0);
+            close.ToolTip = "Gỡ ảnh đính kèm";
+            close.Click += (s2, e2) => RemoveDraftAttachment(att);
+            host.Children.Add(close);
+            return host;
+        }
+
+        /// <summary>Chip file text/code: badge đuôi file + tên (ellipsis) +
+        /// dung lượng; draft có nút × gỡ, thẻ user thì không.</summary>
+        private Border TextFileChip(ChatAttachment att, bool removable)
+        {
+            string ext = System.IO.Path.GetExtension(att.Name ?? "").TrimStart('.').ToUpperInvariant();
+            if (ext.Length == 0) ext = "FILE";
+            if (ext.Length > 8) ext = ext.Substring(0, 8);
+            var badgeText = Theme.Text(ext, 10, true);
+            badgeText.Foreground = Theme.Accent;
+            badgeText.LineHeight = 13;
+            badgeText.TextWrapping = TextWrapping.NoWrap;
+            var badge = new Border
+            {
+                Background = Theme.AccentSoftBg,
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(6, 2, 6, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = badgeText
+            };
+
+            var name = Theme.Text(string.IsNullOrEmpty(att.Name) ? "(không tên)" : att.Name, 11.5);
+            name.LineHeight = 15;
+            name.MaxWidth = 150;
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            var size = Theme.Text(AttachmentRules.FormatSize(att.SizeBytes), 10.5, false, true);
+            size.LineHeight = 13;
+            size.TextWrapping = TextWrapping.NoWrap;
+            var texts = new StackPanel
+            {
+                Margin = new Thickness(7, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            texts.Children.Add(name);
+            texts.Children.Add(size);
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(badge, 0);
+            grid.Children.Add(badge);
+            Grid.SetColumn(texts, 1);
+            grid.Children.Add(texts);
+            if (removable)
+            {
+                var close = Theme.SmallIconButton(Theme.CloseIcon(), "Gỡ file đính kèm");
+                close.Width = 20;
+                close.Height = 20;
+                close.Margin = new Thickness(3, 0, 0, 0);
+                close.VerticalAlignment = VerticalAlignment.Center;
+                close.Click += (s2, e2) => RemoveDraftAttachment(att);
+                Grid.SetColumn(close, 2);
+                grid.Children.Add(close);
+            }
+
+            string tip = AttachmentTooltip(att);
+            if (!string.IsNullOrEmpty(att.TextContent))
+                tip += " · " + att.TextContent.Length.ToString("N0") + " ký tự";
+            return new Border
+            {
+                Background = Theme.SurfaceAltBrush,
+                BorderBrush = Theme.BorderFaintBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(7, 5, 5, 5),
+                Margin = new Thickness(0, 0, 6, 6),
+                VerticalAlignment = VerticalAlignment.Top,
+                ToolTip = tip,
+                Child = grid
+            };
+        }
+
+        /// <summary>Ảnh cũ đã bị Core gỡ dữ liệu khỏi lịch sử: chip placeholder
+        /// nói rõ thay vì thumbnail vỡ.</summary>
+        private Border StrippedImageChip(ChatAttachment att)
+        {
+            var label = Theme.Text("Ảnh: " +
+                (string.IsNullOrEmpty(att.Name) ? "(không tên)" : att.Name) +
+                " (đã gỡ khỏi lịch sử để tiết kiệm token)", 11.5, false, true);
+            label.LineHeight = 15;
+            label.MaxWidth = 260;
+            return new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = Theme.BorderFaintBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 5, 8, 6),
+                Margin = new Thickness(0, 0, 6, 6),
+                VerticalAlignment = VerticalAlignment.Top,
+                ToolTip = label.Text,
+                Child = label
+            };
+        }
+
+        /// <summary>Clip nội dung theo đúng bo góc của Border (ClipToBounds chỉ
+        /// cắt chữ nhật, góc ảnh vẫn vuông thò ra ngoài viền bo).</summary>
+        private static void ApplyRoundedClip(Border border, double radius)
+        {
+            border.SizeChanged += (s2, e2) =>
+            {
+                if (border.ActualWidth > 0 && border.ActualHeight > 0)
+                    border.Clip = new RectangleGeometry(
+                        new Rect(0, 0, border.ActualWidth, border.ActualHeight),
+                        radius, radius);
+            };
+        }
+
+        /// <summary>Đọc kích thước thật của ảnh từ header (không giải mã toàn
+        /// bộ pixel) để tooltip hiện đúng W×H kể cả ảnh đính kèm từ file
+        /// (Core để Width/Height = 0 ở đường đó).</summary>
+        private static void EnsureImageSize(ChatAttachment att)
+        {
+            if (att == null || (att.Width > 0 && att.Height > 0) ||
+                string.IsNullOrEmpty(att.DataBase64)) return;
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(att.DataBase64);
+                using (var stream = new MemoryStream(bytes))
+                {
+                    var decoder = BitmapDecoder.Create(stream,
+                        BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+                    if (decoder.Frames.Count > 0)
+                    {
+                        att.Width = decoder.Frames[0].PixelWidth;
+                        att.Height = decoder.Frames[0].PixelHeight;
+                    }
+                }
+            }
+            catch { /* định dạng WPF không đọc được (WebP): giữ 0, tooltip bỏ qua kích thước */ }
+        }
+
+        private static BitmapImage DecodeImage(string base64, int decodePixelWidth)
+        {
+            if (string.IsNullOrEmpty(base64)) return null;
+            try
+            {
+                byte[] bytes = Convert.FromBase64String(base64);
+                var image = new BitmapImage();
+                using (var stream = new MemoryStream(bytes))
+                {
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    if (decodePixelWidth > 0) image.DecodePixelWidth = decodePixelWidth;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                }
+                image.Freeze();
+                return image;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Cửa sổ xem ảnh lớn: modal, nền tối, ảnh Fit trong khung,
+        /// Esc hoặc click vào ảnh để đóng, tiêu đề + caption là tên file.</summary>
+        private void ShowImageViewer(ChatAttachment att)
+        {
+            EnsureImageSize(att);
+            var bitmap = DecodeImage(att.DataBase64, 0);
+            if (bitmap == null)
+            {
+                SetStatus("Không mở được ảnh \"" +
+                    (string.IsNullOrEmpty(att.Name) ? "(không tên)" : att.Name) +
+                    "\" để xem lớn (định dạng này WPF không giải mã được, vd WebP) — ảnh vẫn gửi cho model bình thường.",
+                    Theme.Warning);
+                return;
+            }
+            double maxW = Math.Max(340, SystemParameters.WorkArea.Width - 80);
+            double maxH = Math.Max(280, SystemParameters.WorkArea.Height - 80);
+            double scale = Math.Min(1.0, Math.Min(
+                (maxW - 24) / Math.Max(1, bitmap.PixelWidth),
+                (maxH - 66) / Math.Max(1, bitmap.PixelHeight)));
+            var dlg = new Window
+            {
+                Title = string.IsNullOrEmpty(att.Name) ? "Ảnh đính kèm" : att.Name,
+                Width = Math.Max(340, bitmap.PixelWidth * scale + 24),
+                Height = Math.Max(280, bitmap.PixelHeight * scale + 66),
+                MinWidth = 320,
+                MinHeight = 240,
+                Background = ViewerBg,
+                ShowInTaskbar = false,
+                WindowStartupLocation = WindowStartupLocation.CenterScreen
+            };
+            var owner = Window.GetWindow(this);
+            if (owner != null)
+            {
+                dlg.Owner = owner;
+                dlg.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            var root = new DockPanel();
+            var caption = Theme.Text(AttachmentTooltip(att) + "  ·  Esc/click ảnh để đóng",
+                11, false, true);
+            caption.Foreground = Brushes.WhiteSmoke;
+            caption.Opacity = 0.85;
+            caption.TextWrapping = TextWrapping.NoWrap;
+            caption.TextTrimming = TextTrimming.CharacterEllipsis;
+            caption.HorizontalAlignment = HorizontalAlignment.Center;
+            caption.Margin = new Thickness(12, 7, 12, 10);
+            DockPanel.SetDock(caption, Dock.Bottom);
+            root.Children.Add(caption);
+            var image = new Image
+            {
+                Source = bitmap,
+                Stretch = Stretch.Uniform,
+                Margin = new Thickness(12, 12, 12, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Click để đóng (Esc)"
+            };
+            image.MouseLeftButtonDown += (s2, e2) => dlg.Close();
+            caption.MouseLeftButtonDown += (s2, e2) => dlg.Close();
+            root.Children.Add(image);
+            dlg.Content = root;
+            dlg.PreviewKeyDown += (s2, e2) =>
+            {
+                if (e2.Key == Key.Escape) { e2.Handled = true; dlg.Close(); }
+            };
+            dlg.ShowDialog();
+            if (_input != null) _input.Focus();
+        }
+
+        // ---------- Dán (Ctrl+V / chuột phải Paste) + kéo-thả ----------
+
+        /// <summary>Ctrl+V: clipboard có ảnh thì đính kèm ảnh, có file thì
+        /// đính kèm file, chỉ có text thì trả false để dán chữ bình thường.
+        /// Clipboard đang bận (app khác giữ) thì báo warning thay vì ném lỗi.</summary>
+        private bool TryPasteAttachments()
+        {
+            try
+            {
+                if (Clipboard.ContainsImage())
+                {
+                    var source = Clipboard.GetImage();
+                    if (source != null)
+                    {
+                        AddPastedImage(source);
+                        return true;
+                    }
+                }
+                if (Clipboard.ContainsFileDropList())
+                {
+                    StringCollection files = Clipboard.GetFileDropList();
+                    if (files != null && files.Count > 0)
+                    {
+                        var paths = new List<string>();
+                        foreach (string file in files) paths.Add(file);
+                        AddAttachmentFiles(paths);
+                        return true;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus("Không dán được từ clipboard (có thể đang bận): " + ex.Message,
+                    Theme.Warning);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Chuột phải > Paste / Shift+Insert: cùng luật với Ctrl+V,
+        /// kiểm tra DataObject trước khi TextBox dán chữ.</summary>
+        private void OnInputPasting(object sender, DataObjectPastingEventArgs e)
+        {
+            try
+            {
+                if (e.DataObject.GetDataPresent(DataFormats.Bitmap))
+                {
+                    var source = e.DataObject.GetData(DataFormats.Bitmap) as BitmapSource;
+                    if (source != null)
+                    {
+                        e.CancelCommand();
+                        AddPastedImage(source);
+                        return;
+                    }
+                }
+                if (e.DataObject.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = e.DataObject.GetData(DataFormats.FileDrop) as string[];
+                    if (files != null && files.Length > 0)
+                    {
+                        e.CancelCommand();
+                        AddAttachmentFiles(files);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                e.CancelCommand();
+                SetStatus("Không dán được từ clipboard (có thể đang bận): " + ex.Message,
+                    Theme.Warning);
+            }
+        }
+
+        /// <summary>Ảnh dán từ clipboard: cạnh dài quá 2048px thì thu nhỏ,
+        /// encode PNG; PNG nặng hơn 4MB thì encode lại JPEG chất lượng 85
+        /// (đổi Bgr24 bỏ kênh alpha) để không phình token/dung lượng gửi.</summary>
+        private void AddPastedImage(BitmapSource source)
+        {
+            var errors = new List<string>();
+            int added = 0;
+            try
+            {
+                BitmapSource scaled = source;
+                int width = source.PixelWidth;
+                int height = source.PixelHeight;
+                int longest = Math.Max(width, height);
+                if (longest > 2048)
+                {
+                    double scale = 2048.0 / longest;
+                    scaled = new TransformedBitmap(source, new ScaleTransform(scale, scale));
+                    width = Math.Max(1, (int)Math.Round(width * scale));
+                    height = Math.Max(1, (int)Math.Round(height * scale));
+                }
+                byte[] bytes = EncodeBitmap(new PngBitmapEncoder(), scaled);
+                string ext = "png";
+                string mime = "image/png";
+                if (bytes.Length > 4 * 1024 * 1024)
+                {
+                    var rgb = new FormatConvertedBitmap(scaled, PixelFormats.Bgr24, null, 0);
+                    bytes = EncodeBitmap(new JpegBitmapEncoder { QualityLevel = 85 }, rgb);
+                    ext = "jpg";
+                    mime = "image/jpeg";
+                }
+                string name = "anh-dan-" + DateTime.Now.ToString("HHmmss") + "." + ext;
+                string error;
+                var att = AttachmentRules.FromImageBytes(name, bytes, mime,
+                    width, height, out error);
+                if (att == null) errors.Add(error ?? "Không đính kèm được ảnh vừa dán.");
+                else if (TryAddDraft(att, errors)) added++;
+            }
+            catch (Exception ex)
+            {
+                errors.Add("Không đính kèm được ảnh vừa dán: " + ex.Message);
+            }
+            ReportAttachResult(added, errors);
+        }
+
+        private static byte[] EncodeBitmap(BitmapEncoder encoder, BitmapSource source)
+        {
+            encoder.Frames.Add(BitmapFrame.Create(source));
+            using (var stream = new MemoryStream())
+            {
+                encoder.Save(stream);
+                return stream.ToArray();
+            }
+        }
+
+        private void OnComposerDragOver(object sender, DragEventArgs e)
+        {
+            // Chỉ nhận kéo-thả FILE vào composer; kéo chữ vào ô nhập vẫn để
+            // TextBox xử lý như cũ, không chặn.
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            if (_inputCard != null) _inputCard.BorderBrush = Theme.Accent;
+        }
+
+        private void OnComposerDragLeave(object sender, DragEventArgs e)
+        {
+            // Rê qua phần tử con trong thẻ cũng bắn DragLeave: còn nằm trong
+            // khung thẻ thì giữ viền accent, tránh nhấp nháy.
+            if (_inputCard != null)
+            {
+                Point p = e.GetPosition(_inputCard);
+                if (p.X >= 0 && p.Y >= 0 &&
+                    p.X <= _inputCard.ActualWidth && p.Y <= _inputCard.ActualHeight)
+                    return;
+            }
+            RestoreComposerBorder();
+        }
+
+        private void OnComposerDrop(object sender, DragEventArgs e)
+        {
+            RestoreComposerBorder();
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            e.Effects = DragDropEffects.Copy;
+            e.Handled = true;
+            if (files != null && files.Length > 0) AddAttachmentFiles(files);
+            if (_input != null) _input.Focus();
+        }
+
+        private void RestoreComposerBorder()
+        {
+            if (_inputCard == null) return;
+            _inputCard.BorderBrush = _input != null && _input.IsKeyboardFocused
+                ? Theme.Accent : Theme.BorderSoftBrush;
+        }
+
         /// <summary>Chip ngữ cảnh trên ô nhập: mỗi @file/@thu-muc đang gõ hiện 1
         /// chip (đúng regex ExpandMentions của Agent, trùng thì gộp), lệnh tắt ở
         /// đầu prompt hiện chip tên lệnh. Không có gì thì hàng chip ẩn hẳn —
@@ -864,13 +1586,20 @@ namespace VibeLor.VS2022
         private void UpdateInputState()
         {
             bool hasText = !string.IsNullOrEmpty(_input.Text);
+            bool hasAttach = _draftAttachments.Count > 0;
             _placeholder.Visibility = hasText ? Visibility.Collapsed : Visibility.Visible;
             RefreshMentionChips();
+            // Chỉ làm mới dòng hint vision (rẻ) ở đây để đổi model/cài đặt là
+            // hint đúng ngay; dựng lại chip chỉ khi thêm/gỡ đính kèm, tránh
+            // giải mã thumbnail lại mỗi phím gõ.
+            RefreshAttachHint();
             bool running = _cts != null;
             bool editing = _queue.EditingId != null;
-            // Nút Gửi luôn bấm được khi có chữ: đang xử lý thì gửi vào hàng
-            // đợi, đang sửa mục hàng đợi thì lưu bản sửa (icon dấu tick).
-            _sendBtn.IsEnabled = editing || !string.IsNullOrWhiteSpace(_input.Text);
+            // Nút Gửi luôn bấm được khi có chữ HOẶC đính kèm: đang xử lý thì
+            // gửi vào hàng đợi, đang sửa mục hàng đợi thì lưu bản sửa (icon
+            // dấu tick, kể cả sửa thành rỗng để xóa mục).
+            _sendBtn.IsEnabled = editing || hasAttach ||
+                !string.IsNullOrWhiteSpace(_input.Text);
             if (editing != _sendIconIsCheck)
             {
                 _sendIconIsCheck = editing;
@@ -881,11 +1610,13 @@ namespace VibeLor.VS2022
                 : running
                     ? "Thêm vào hàng đợi (Enter) — chạy sau lượt hiện tại · Shift+Enter xuống dòng"
                     : "Gửi yêu cầu (Enter) · Shift+Enter xuống dòng";
-            _placeholder.Text = editing
-                ? "Đang sửa mục hàng đợi…"
-                : running
-                    ? "AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…"
-                    : "Mô tả việc cần làm, hoặc hỏi VibeLor…";
+            _placeholder.Text = hasAttach
+                ? "Mô tả thêm về tệp đính kèm (không bắt buộc)…"
+                : editing
+                    ? "Đang sửa mục hàng đợi…"
+                    : running
+                        ? "AI đang xử lý — gõ tiếp, Enter để vào hàng đợi…"
+                        : "Mô tả việc cần làm, hoặc hỏi VibeLor…";
             _undoBtn.IsEnabled = !running;
             if (_gitBtn != null) _gitBtn.IsEnabled = !running; // panel Git không chạy song song agent
             _checkpointBtn.IsEnabled = !running;
@@ -958,6 +1689,7 @@ namespace VibeLor.VS2022
                 string.Equals(picked, _settings.Model, StringComparison.Ordinal)) return;
             _settings.Model = picked;
             SaveSettingsSafe();
+            RefreshAttachHint();
             SetStatus("Đã đổi model: " + picked, Theme.Success);
         }
 
@@ -1020,44 +1752,67 @@ namespace VibeLor.VS2022
                 _statusDot.Fill = idle >= 30 ? Theme.Warning : Theme.Accent;
         }
 
+        /// <summary>Hướng dẫn đầu chat bản GỌN (user chốt 31/12/2026): 2 dòng
+        /// + vài chip gợi ý nhỏ 1 hàng, nút X đóng hẳn trong phiên này
+        /// (chat mới hiện lại) — nhường diện tích cho nội dung chat, không
+        /// còn thẻ dài mô tả tính năng như bản cũ.</summary>
         private void ShowWelcome()
         {
-            var card = Theme.Card();
-            var panel = new StackPanel();
-            panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Sẵn sàng"));
-            var body = Theme.SelectableText();
-            body.Margin = new Thickness(0, 0, 0, 10);
-            var titlePara = Theme.Para(13);
-            titlePara.Inlines.Add(new Run("Sẵn sàng vibe code A-Z trong Visual Studio 2022.")
-                { FontWeight = FontWeights.SemiBold });
-            body.Document.Blocks.Add(titlePara);
-            var bodyPara = Theme.Para();
-            bodyPara.Margin = new Thickness(0, 4, 0, 0);
-            bodyPara.Foreground = Theme.MutedBrush;
-            bodyPara.Inlines.Add(new Run(
-                "Agent tự đọc/sửa/tạo file, build, test, sửa lỗi tới khi xong — duyệt diff theo Ask/AutoEdit/FullAuto.\n" +
-                "Chat để hỏi đáp, Plan để lập kế hoạch trước. Bôi đen code rồi chuột phải > VibeLor: Giải thích / Viết chú thích / Sửa lỗi / Refactor / Viết test.\n" +
-                "Chọn model ngay ở hàng dưới ô nhập; lệnh tắt /fix /test /review /explain /comment.\n" +
-                "AI đang xử lý vẫn gõ gửi tiếp được — tin vào hàng đợi ngay trên ô nhập, sửa/xóa/đẩy lên đầu tùy ý, xong lượt tự chạy tiếp.\n" +
-                "Kéo chọn chữ trong câu trả lời rồi Ctrl+C để copy từng đoạn như text thường."));
-            body.Document.Blocks.Add(bodyPara);
-            Theme.ForwardMouseWheel(body, _scroll);
-            body.ContextMenu = Theme.SelectionCopyMenu(body, null);
-            panel.Children.Add(body);
+            if (_welcomeDismissed || _messages == null) return;
+            var card = Theme.MessageCard();
+            card.Background = Theme.UserCardBg;
+            card.Padding = new Thickness(12, 8, 6, 9);
+            card.Margin = new Thickness(12, 6, 12, 2);
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var chips = new WrapPanel();
+            var texts = new StackPanel { Margin = new Thickness(0, 0, 6, 0) };
+            var title = Theme.Text("Sẵn sàng — mô tả việc cần làm ở ô dưới rồi Enter.", 12.5, true);
+            title.LineHeight = 17;
+            texts.Children.Add(title);
+            var sub = Theme.Text(
+                "Nút + / Ctrl+V / kéo-thả để đính kèm ảnh, file · lệnh tắt /fix /test /review /explain /comment · đang xử lý vẫn gửi tiếp vào hàng đợi.",
+                11.5, false, true);
+            sub.LineHeight = 16;
+            sub.Margin = new Thickness(0, 2, 0, 0);
+            texts.Children.Add(sub);
+            Grid.SetRow(texts, 0);
+            Grid.SetColumn(texts, 0);
+            grid.Children.Add(texts);
+
+            var closeBtn = Theme.SmallIconButton(Theme.CloseIcon(),
+                "Đóng hướng dẫn (không hiện lại trong phiên này; chat mới sẽ hiện lại)");
+            closeBtn.VerticalAlignment = VerticalAlignment.Top;
+            closeBtn.Click += (s2, e2) =>
+            {
+                _welcomeDismissed = true;
+                if (_welcomeCard != null && _messages != null)
+                    _messages.Children.Remove(_welcomeCard);
+                _welcomeCard = null;
+                if (_input != null) _input.Focus();
+            };
+            Grid.SetRow(closeBtn, 0);
+            Grid.SetColumn(closeBtn, 1);
+            grid.Children.Add(closeBtn);
+
+            var chips = new WrapPanel { Margin = new Thickness(0, 7, 0, 0) };
             foreach (var suggestion in new[]
             {
-                "Giải thích solution này giúp tôi",
-                "Build solution, tìm và sửa lỗi nếu có",
-                "Viết test cho file đang mở",
-                "Refactor file đang mở, giữ nguyên hành vi"
+                new[] { "Giải thích solution", "Giải thích solution này giúp tôi" },
+                new[] { "Build + sửa lỗi", "Build solution, tìm và sửa lỗi nếu có" },
+                new[] { "Viết test", "Viết test cho file đang mở" }
             })
             {
-                string promptText = suggestion;
-                var chip = Theme.Chip(promptText);
-                chip.MaxWidth = 340;
-                chip.Click += (s, e) =>
+                string promptText = suggestion[1];
+                var chip = Theme.Chip(suggestion[0]);
+                chip.Padding = new Thickness(8, 2, 8, 3);
+                chip.Margin = new Thickness(0, 0, 6, 0);
+                var chipLabel = chip.Content as TextBlock;
+                if (chipLabel != null) { chipLabel.FontSize = 11.5; chipLabel.LineHeight = 14; }
+                chip.Click += (s2, e2) =>
                 {
                     _input.Text = promptText;
                     _input.Focus();
@@ -1065,8 +1820,12 @@ namespace VibeLor.VS2022
                 };
                 chips.Children.Add(chip);
             }
-            panel.Children.Add(chips);
-            card.Child = panel;
+            Grid.SetRow(chips, 1);
+            Grid.SetColumnSpan(chips, 2);
+            grid.Children.Add(chips);
+
+            card.Child = grid;
+            _welcomeCard = card;
             _messages.Children.Add(card);
 
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl))
@@ -1128,6 +1887,7 @@ namespace VibeLor.VS2022
                 " — AI áp dụng các rule đang bật từ lượt tiếp theo.");
             SyncApprovalCombo();
             RefreshModelCaption();
+            RefreshAttachHint();
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl))
                 SetStatus("Chưa cấu hình Base URL.", Theme.Warning);
             else
@@ -1168,6 +1928,7 @@ namespace VibeLor.VS2022
             RecreateAgentPreservingHistory();
             SyncApprovalCombo();
             RefreshModelCaption();
+            RefreshAttachHint();
             AddSystemCard("Cài đặt mới đã áp dụng: " + _settings.Model + " · " +
                 ApiClient.NormalizeBaseUrl(_settings.BaseUrl) + ".");
         }
@@ -1204,6 +1965,11 @@ namespace VibeLor.VS2022
             CancelActiveRun();
             _queue.Clear();
             _stashedDraft = null;
+            _stashedDraftAttachments = null;
+            _draftAttachments.Clear();
+            RefreshAttachBar();
+            _welcomeDismissed = false;
+            _welcomeCard = null;
             RefreshQueueTray();
             SaveSession();
             _agent = NewAgent();
@@ -1223,7 +1989,10 @@ namespace VibeLor.VS2022
             // Đang sửa mục hàng đợi cũng vậy — không ghi đè bản sửa/nháp.
             if (_cts != null || _queue.EditingId != null)
             {
-                EnqueuePrompt(PromptShortcuts.Expand(prompt.Trim()), _queue.EditingId == null);
+                // Lệnh chuột phải không mang đính kèm nháp theo (giữ hành vi
+                // cũ): đính kèm trong khay vẫn chờ tin gửi tay tiếp theo.
+                EnqueuePrompt(PromptShortcuts.Expand(prompt.Trim()), null,
+                    _queue.EditingId == null);
                 return;
             }
             // Không ghi đè bản nháp user đang gõ dở
@@ -1235,20 +2004,28 @@ namespace VibeLor.VS2022
 
         /// <summary>Vòng chạy: chạy một lượt, thành công thì tự lấy mục đầu
         /// hàng đợi chạy tiếp (FIFO) tới khi hết. Bấm Dừng/lỗi thì queue
-        /// chuyển tạm dừng — giữ nguyên chờ bấm Tiếp tục, không chạy mù.</summary>
-        private async Task RunLoopAsync(string firstTask)
+        /// chuyển tạm dừng — giữ nguyên chờ bấm Tiếp tục, không chạy mù.
+        /// Đính kèm đi theo từng lượt (kể cả tin chỉ có đính kèm, chữ trống).</summary>
+        private async Task RunLoopAsync(string firstTask,
+            List<ChatAttachment> firstAttachments = null)
         {
             string task = firstTask;
-            while (!string.IsNullOrWhiteSpace(task))
+            var attachments = firstAttachments;
+            while (!string.IsNullOrWhiteSpace(task) ||
+                   (attachments != null && attachments.Count > 0))
             {
-                bool ok = await RunOneAsync(task);
+                bool ok = await RunOneAsync(task, attachments);
                 if (!ok)
                 {
                     // Chưa cấu hình API: tin chưa chạy không được mất — đẩy
-                    // lại đầu hàng đợi, cấu hình xong bấm Tiếp tục là chạy.
+                    // lại đầu hàng đợi kèm đính kèm, cấu hình xong bấm Tiếp
+                    // tục là chạy.
                     if (string.IsNullOrWhiteSpace(_settings.BaseUrl) ||
                         string.IsNullOrWhiteSpace(_settings.Model))
-                        _queue.RequeueFront(task);
+                    {
+                        if (!_queue.RequeueFront(task, attachments))
+                            AddSystemCard("Hàng đợi đã đầy nên tin chưa cấu hình API không đẩy lại được — cấu hình xong gửi lại giúp tôi.");
+                    }
                     if (_queue.Count > 0)
                     {
                         RefreshQueueTray();
@@ -1267,14 +2044,19 @@ namespace VibeLor.VS2022
                 }
                 RefreshQueueTray();
                 task = next.Text;
+                attachments = next.Attachments;
             }
         }
 
         /// <summary>Chạy đúng một lượt. Trả về true khi xong bình thường
         /// (queue được chạy tiếp), false khi dừng/lỗi/chưa cấu hình API.</summary>
-        private async Task<bool> RunOneAsync(string task)
+        private async Task<bool> RunOneAsync(string task,
+            List<ChatAttachment> attachments = null)
         {
-            if (task.Length == 0 || _cts != null) return false;
+            if (_cts != null) return false;
+            if (string.IsNullOrWhiteSpace(task) &&
+                (attachments == null || attachments.Count == 0)) return false;
+            task = task ?? "";
             if (string.IsNullOrWhiteSpace(_settings.BaseUrl) || string.IsNullOrWhiteSpace(_settings.Model))
             {
                 AddSystemCard("Chưa cấu hình API. Mở Cài đặt, nhập Base URL + API key + model rồi thử lại.");
@@ -1284,9 +2066,11 @@ namespace VibeLor.VS2022
             }
 
             // Không đụng ô nhập ở đây: bản nháp đang gõ dở / bản sửa mục
-            // hàng đợi phải sống qua các lượt queue tự chạy.
+            // hàng đợi phải sống qua các lượt queue tự chạy. Thẻ user giữ
+            // bản clone riêng để xem ảnh lớn được kể cả khi Core gỡ dữ liệu
+            // ảnh khỏi lịch sử cũ.
             _autoScroll = true;
-            AddUserCard(task);
+            AddUserCard(task, AttachmentRules.CloneList(attachments));
 
             int runId = ++_activeRunId;
             var cts = new CancellationTokenSource();
@@ -1308,12 +2092,14 @@ namespace VibeLor.VS2022
             _streamDirty = false;
 
             var currentAgent = _agent;
+            var runAttachments = AttachmentRules.CloneList(attachments);
             bool ok = false;
             try
             {
                 await Task.Run(async () =>
                 {
-                    await currentAgent.RunAsync(task, ev => OnAgentEvent(runId, ev), cts.Token);
+                    await currentAgent.RunAsync(task, ev => OnAgentEvent(runId, ev),
+                        cts.Token, runAttachments);
                 });
                 ok = runId == _activeRunId;
                 if (ok)
@@ -1496,7 +2282,7 @@ namespace VibeLor.VS2022
             _streamingText.ContextMenu = Theme.SelectionCopyMenu(_streamingText,
                 () => _streamingBuffer.ToString(), "Sao chép toàn bộ câu trả lời");
             _streamingPanel.Children.Add(_streamingText);
-            _streamingCard = Theme.Card();
+            _streamingCard = Theme.MessageCard();
             _streamingCard.ContextMenu = Theme.CopyMenu(() => _streamingBuffer.ToString());
             _streamingCard.Child = _streamingPanel;
             _messages.Children.Add(_streamingCard);
@@ -1537,16 +2323,42 @@ namespace VibeLor.VS2022
             ScrollToEndIfPinned();
         }
 
-        private void AddUserCard(string text)
+        /// <summary>Thẻ người dùng: nền tint accent rất nhạt trên nền chính
+        /// (không hộp sáng), đính kèm hiện ngay dưới header (thumbnail ảnh
+        /// bấm xem lớn + chip file text), chữ trống thì không render markdown
+        /// rỗng. Lịch sử nạp lại truyền m.Attachments: ảnh đã gỡ dữ liệu
+        /// hiện chip placeholder nói rõ.</summary>
+        private void AddUserCard(string text, List<ChatAttachment> attachments = null)
         {
-            // Thẻ user full-width nền nhấn nhẹ (kiểu Cline): đọc rõ ở khung hẹp,
-            // code bôi đen gửi kèm hiện thành code block thật.
-            var card = Theme.Card();
-            card.Background = Theme.SurfaceAltBrush;
-            card.ContextMenu = Theme.CopyMenu(() => text);
+            var card = Theme.MessageCard();
+            card.Background = Theme.UserCardBg;
+            card.Padding = new Thickness(12, 9, 12, 10);
+            card.Margin = new Thickness(12, 5, 12, 5);
+            string copyText = text ?? "";
+            card.ContextMenu = Theme.CopyMenu(() => copyText);
             var panel = new StackPanel();
             panel.Children.Add(Theme.RoleHeader("Bạn", Theme.Accent, "Yêu cầu"));
-            RenderMarkdownBlocks(panel, text);
+            if (attachments != null && attachments.Count > 0)
+            {
+                var bar = new WrapPanel
+                {
+                    Margin = new Thickness(0, 0, 0,
+                        string.IsNullOrWhiteSpace(text) ? 0 : 2)
+                };
+                foreach (var att in attachments)
+                {
+                    if (att == null) continue;
+                    if (att.IsImage && string.IsNullOrEmpty(att.DataBase64))
+                        bar.Children.Add(StrippedImageChip(att));
+                    else if (att.IsImage)
+                        bar.Children.Add(BuildImageThumb(att, false, false));
+                    else
+                        bar.Children.Add(TextFileChip(att, false));
+                }
+                if (bar.Children.Count > 0) panel.Children.Add(bar);
+            }
+            if (!string.IsNullOrWhiteSpace(text))
+                RenderMarkdownBlocks(panel, text);
             card.Child = panel;
             _messages.Children.Add(card);
             ScrollToEndIfPinned();
@@ -1558,7 +2370,7 @@ namespace VibeLor.VS2022
         private void AddNoticeCard(string label, Brush color, string text, bool dangerText)
         {
             var card = Theme.AccentCard(color);
-            card.Margin = new Thickness(12, 4, 12, 4);
+            card.Margin = new Thickness(12, 3, 12, 3);
             card.ContextMenu = Theme.CopyMenu(() => text);
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1694,13 +2506,16 @@ namespace VibeLor.VS2022
                 _messages.Children[_messages.Children.Count - 1] != _actionGroupCard)
             {
                 _actionGroup = new StackPanel();
+                // Khối hành động trong suốt hòa vào nền chat (không hộp sáng
+                // + viền như bản cũ): chấm trạng thái + nhãn đậm + đường kẻ
+                // mảnh giữa các dòng là đủ phân biệt.
                 _actionGroupCard = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    BorderThickness = new Thickness(1),
-                    Background = Theme.SurfaceBrush,
-                    BorderBrush = Theme.BorderSoftBrush,
-                    Margin = new Thickness(12, 4, 12, 4),
+                    BorderThickness = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    BorderBrush = Brushes.Transparent,
+                    Margin = new Thickness(12, 2, 12, 2),
                     SnapsToDevicePixels = true,
                     Child = _actionGroup
                 };
@@ -1711,15 +2526,15 @@ namespace VibeLor.VS2022
                 _actionGroup.Children.Add(new Border
                 {
                     Height = 1,
-                    Background = Theme.BorderSoftBrush,
-                    Opacity = 0.55,
-                    Margin = new Thickness(24, 0, 8, 0)
+                    Background = Theme.BorderFaintBrush,
+                    Opacity = 0.6,
+                    Margin = new Thickness(17, 0, 2, 0)
                 });
             }
 
             var item = new StackPanel();
             item.ContextMenu = Theme.CopyMenu(() => title);
-            var row = new Grid { Margin = new Thickness(9, 3, 7, 3) };
+            var row = new Grid { Margin = new Thickness(2, 3, 2, 3) };
             for (int i = 0; i < 6; i++)
                 row.ColumnDefinitions.Add(new ColumnDefinition
                 {
@@ -1784,7 +2599,7 @@ namespace VibeLor.VS2022
             item.Children.Add(row);
             _pendingToolBodyHost = new Border
             {
-                Margin = new Thickness(24, 1, 8, 7),
+                Margin = new Thickness(17, 1, 2, 7),
                 Visibility = Visibility.Collapsed
             };
             item.Children.Add(_pendingToolBodyHost);
@@ -1853,12 +2668,12 @@ namespace VibeLor.VS2022
                     CornerRadius = new CornerRadius(8),
                     BorderThickness = new Thickness(1),
                     Background = Theme.CodeBrush,
-                    BorderBrush = Theme.BorderSoftBrush,
+                    BorderBrush = Theme.BorderFaintBrush,
                     Padding = new Thickness(0),
                     Child = tb
                 };
 
-                Path chevron;
+                System.Windows.Shapes.Path chevron;
                 var toggle = Theme.DetailToggle(isDiff ? "Diff" : "Chi tiết", out chevron);
                 toggle.Click += (s, e) =>
                 {
@@ -2004,7 +2819,7 @@ namespace VibeLor.VS2022
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
                 Background = Theme.CodeBrush,
-                BorderBrush = Theme.BorderSoftBrush,
+                BorderBrush = Theme.BorderFaintBrush,
                 Padding = new Thickness(0)
             };
             var stack = new StackPanel();
@@ -2343,6 +3158,14 @@ namespace VibeLor.VS2022
                 CancelActiveRun();
                 _queue.Clear();
                 _stashedDraft = null;
+                // Đang sửa mục queue mà chuyển phiên: đính kèm trong khay là
+                // của mục queue phiên cũ (đã xóa), trả lại đính kèm nháp gốc.
+                _draftAttachments.Clear();
+                if (_stashedDraftAttachments != null)
+                    _draftAttachments.AddRange(_stashedDraftAttachments);
+                _stashedDraftAttachments = null;
+                RefreshAttachBar();
+                _welcomeCard = null;
                 RefreshQueueTray();
                 _agent = NewAgent();
                 _agent.History.AddRange(loaded);
@@ -2351,14 +3174,15 @@ namespace VibeLor.VS2022
                 _autoScroll = true;
                 foreach (var m in _agent.History)
                 {
-                    if (m.Role == "user") AddUserCard(ToolExecutor.Truncate(m.Content, 2000));
+                    if (m.Role == "user")
+                        AddUserCard(ToolExecutor.Truncate(m.Content, 2000), m.Attachments);
                     else if (m.Role == "assistant" && !string.IsNullOrEmpty(m.Content))
                     {
                         string contentText = m.Content;
                         var panel = new StackPanel();
                         panel.Children.Add(Theme.RoleHeader("VibeLor", Theme.AccentGradient, "Trả lời"));
                         RenderMarkdownBlocks(panel, contentText);
-                        var card = Theme.Card();
+                        var card = Theme.MessageCard();
                         card.ContextMenu = Theme.CopyMenu(() => contentText);
                         card.Child = panel;
                         _messages.Children.Add(card);

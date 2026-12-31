@@ -6,7 +6,7 @@ Không cần nâng cấp Visual Studio 2026. Không cần chuyển sang VS Code.
 
 > **VibeLor sinh ra cho trường hợp này:** bạn bị khóa ở Visual Studio 2022, phải dùng gateway/model nội bộ vì riêng tư hoặc chi phí, model có thể yếu (Qwen Flash) và token phải tiết kiệm — nhưng vẫn muốn agent tự đọc project, sửa nhiều file, build/test, tự sửa lỗi, với duyệt diff rõ ràng trước mọi thay đổi.
 
-Phiên bản hiện tại: **1.2.28** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
+Phiên bản hiện tại: **1.2.29** · Giấy phép: **MIT** · Nền tảng: Visual Studio 2022 (17.x), Windows x64
 
 ---
 
@@ -63,11 +63,15 @@ Phiên bản hiện tại: **1.2.28** · Giấy phép: **MIT** · Nền tảng: 
 |---|---|
 | ![Luật của tôi VibeLor](docs/images/rules-demo.png) | ![Panel Git VibeLor](docs/images/git-demo.png) |
 
+| Đính kèm ảnh/file — paste, nút +, kéo-thả |  |
+|---|---|
+| ![Đính kèm VibeLor](docs/images/attach-demo.png) |  |
+
 Điểm chính của giao diện:
 
 - **Phân biệt rõ 3 loại thẻ:** **YÊU CẦU** (bạn) / **TRẢ LỜI** (VibeLor) / **HÀNH ĐỘNG** (việc AI đang làm). Code hiển thị dạng **code block thật** (header ngôn ngữ, nút icon sao chép, tô màu cú pháp, cuộn ngang riêng), không phải text thường.
 - **Hành động gọn một dòng, gom một khối:** một prompt chạy nhiều tool thì mỗi việc đúng một dòng ~26px — chấm trạng thái + tên hành động + file/lệnh rút gọn + `+thêm −bớt` + *Đang chạy…/Xong/Lỗi*; pill **Chi tiết/Diff** bấm mới xổ nội dung, lỗi tự xổ để thấy lý do. Không tốn diện tích khi agent chạy dài.
-- **Composer ghim đáy kiểu Cline/Copilot:** một thẻ liền mạch, ô nhập tự giãn, chip `@file`/lệnh tắt hiện khi gõ, pill model/chế độ/duyệt gọn, nút gửi bo góc kiểu logo.
+- **Composer ghim đáy kiểu Cline/Copilot:** một thẻ liền mạch, ô nhập tự giãn, chip `@file`/lệnh tắt hiện khi gõ, pill model/chế độ/duyệt gọn, nút gửi bo góc kiểu logo. Thẻ tin nhắn/hành động **trong suốt hòa nền** (không hộp sáng + viền gây rối), hướng dẫn đầu chat mới gọn 2 dòng + nút × đóng.
 - **Hàng đợi tin nhắn (queue):** AI đang xử lý vẫn gửi tiếp được, tin vào khay ngay trên ô nhập (chỉ hiện dòng đầu), sửa/xóa/đẩy lên đầu được, lượt xong tự chạy mục tiếp theo. Bấm **■ Dừng** hay lượt lỗi thì hàng đợi tạm dừng chờ **▶ Tiếp tục**, không chạy mù.
 - **Popup bấm chọn rõ ràng:** hộp duyệt thay đổi, hộp chọn phương án (phím 1–6, badge Khuyến nghị), tick *tự duyệt loại này từ nay*.
 - **Trạng thái model sống/timeout rõ ràng:** dòng trạng thái hiện đã chạy bao nhiêu giây, model đang phản hồi hay đang chờ chữ tiếp theo, còn bao nhiêu giây nữa báo timeout; chấm trạng thái chuyển vàng khi im lặng lâu. AI không chết đột ngột không lời giải thích.
@@ -83,6 +87,7 @@ Phiên bản hiện tại: **1.2.28** · Giấy phép: **MIT** · Nền tảng: 
 - **Streaming** realtime, nút **■ Dừng** hủy giữa chừng (stream/tool/terminal/build, kill cả cây tiến trình).
 - **Chọn model từ list, hết nhập tay:** dropdown model ngay ở composer + nút **Chọn ▾** trong Cài đặt (tìm kiếm lọc, cache local, tự ẩn model embedding/whisper/tts). Preset nhà cung cấp điền sẵn Base URL.
 - **@file / @folder**, tự nhận file đang mở + đoạn code đang chọn + tên solution làm ngữ cảnh.
+- **Đính kèm ảnh/file:** nút **+** trước `@` `/`, **Ctrl+V dán ảnh chụp màn hình** từ clipboard (không cần lưu file), chuột phải Paste và **kéo-thả** file vào ô nhập. Khay chip trên ô nhập: thumbnail ảnh (bấm xem lớn) + chip file (badge đuôi, tên, dung lượng), nút × gỡ từng tệp. Giới hạn 8 tệp/tin, ảnh ≤5MB (PNG/JPEG/GIF/WebP/BMP, nhận diện theo nội dung), file text/code ≤512KB (nội dung gửi kèm, cắt 30.000 ký tự/file, chặn file nhạy cảm như `.env`/key), tổng ≤12MB. Ảnh gửi dạng **vision** (`image_url` base64) khi model hỗ trợ; model/gateway từ chối ảnh thì tự gửi lại không kèm ảnh và báo rõ. Tắt hẳn trong Cài đặt nếu gateway không hỗ trợ. Đính kèm đi theo hàng đợi/sửa mục queue/lịch sử; ảnh cũ hơn 2 tin gần nhất tự gỡ khỏi lịch sử để tiết kiệm token.
 - **Chuột phải đoạn code đang chọn** chỉ hiện 1 dòng **VibeLor**, hover xổ submenu: Giải thích / **Viết chú thích** / Sửa lỗi / Refactor / Viết test / Gợi ý code, kèm Mở VibeLor / Cài đặt / Chat mới. Menu **Tools** cũng gom 1 dòng tương tự.
 - **Lệnh tắt:** `/fix`, `/test`, `/review`, `/explain`, `/comment`.
 - **Lịch sử chat** lưu local, mở lại phiên cũ; **thống kê token đã tiêu** (phiên/hôm nay/7–30 ngày/tổng/theo model, bấm nhãn token ở thanh trạng thái) + % context window theo lượt gần nhất.
